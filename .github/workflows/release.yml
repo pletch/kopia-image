@@ -123,8 +123,12 @@ jobs:
       run: |
         # The command-line kopia only (the desktop app is kopia-image). Named
         # apart from kopia so that an upstream kopia apt repository never
-        # silently swaps it back; it provides and replaces the kopia package,
-        # and kopia-wails, its name before v0.23.1-image.4.
+        # silently swaps it back. It replaces the kopia package and
+        # kopia-wails, its name before v0.23.1-image.4.
+        #
+        # It must not provide kopia: kopia-wails conflicts with kopia, and dpkg
+        # -i refuses a package that an installed one conflicts with before it
+        # considers removing that one in favour of the new package's Replaces.
         PKG=kopia-image-cli
         ROOT="dist/deb/${PKG}_${VERSION}_amd64"
         install -Dm755 dist/kopia_linux_x64/kopia "$ROOT/usr/bin/kopia"
@@ -136,7 +140,7 @@ jobs:
         Architecture: amd64
         Maintainer: $GITHUB_REPOSITORY_OWNER <$GITHUB_REPOSITORY_OWNER@users.noreply.github.com>
         Installed-Size: $(du -sk "$ROOT/usr" | cut -f1)
-        Provides: kopia, kopia-wails
+        Provides: kopia-wails
         Conflicts: kopia, kopia-wails
         Replaces: kopia, kopia-wails
         Section: utils
