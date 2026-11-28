@@ -260,6 +260,16 @@ func ListImages(ctx context.Context, c *apiclient.KopiaAPIClient, all bool) (*Im
 	return resp, nil
 }
 
+// ImageRuns lists the image runs going and the last run of each computer.
+func ImageRuns(ctx context.Context, c *apiclient.KopiaAPIClient) (*ImageRunsResponse, error) {
+	resp := &ImageRunsResponse{}
+	if err := c.Get(ctx, "images/runs", nil, resp); err != nil {
+		return nil, errors.Wrap(err, "ImageRuns")
+	}
+
+	return resp, nil
+}
+
 // ImageStatus returns the status of kopia image on the server's computer.
 func ImageStatus(ctx context.Context, c *apiclient.KopiaAPIClient) (*ImageStatusResponse, error) {
 	resp := &ImageStatusResponse{}

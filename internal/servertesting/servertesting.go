@@ -46,6 +46,13 @@ type StartServerOptions struct {
 	WebDAVMounts bool
 
 	ImageHost server.ImageHost
+
+	// Authorizer replaces the legacy authorizer, such as to apply the
+	// repository's ACLs.
+	Authorizer auth.Authorizer
+
+	// Users are more repository users, by user@host, with their passwords.
+	Users map[string]string
 }
 
 // StartServer starts a test server and returns APIServerInfo.
@@ -66,15 +73,26 @@ func StartServerContext(ctx context.Context, t *testing.T, env *repotesting.Envi
 func StartServerContextWithOptions(ctx context.Context, t *testing.T, env *repotesting.Environment, opts StartServerOptions) *repo.APIServerInfo {
 	t.Helper()
 
+	authorizer := opts.Authorizer
+	if authorizer == nil {
+		authorizer = auth.LegacyAuthorizer()
+	}
+
+	authenticators := []auth.Authenticator{
+		auth.AuthenticateSingleUser(TestUsername+"@"+TestHostname, TestPassword),
+		auth.AuthenticateSingleUser(TestUIUsername, TestUIPassword),
+		auth.AuthenticateSingleUser(TestServerControlUsername, TestServerControlPassword),
+	}
+
+	for u, p := range opts.Users {
+		authenticators = append(authenticators, auth.AuthenticateSingleUser(u, p))
+	}
+
 	s, err := server.New(ctx, &server.Options{
-		ConfigFile:      env.ConfigFile(),
-		PasswordPersist: passwordpersist.File(),
-		Authorizer:      auth.LegacyAuthorizer(),
-		Authenticator: auth.CombineAuthenticators(
-			auth.AuthenticateSingleUser(TestUsername+"@"+TestHostname, TestPassword),
-			auth.AuthenticateSingleUser(TestUIUsername, TestUIPassword),
-			auth.AuthenticateSingleUser(TestServerControlUsername, TestServerControlPassword),
-		),
+		ConfigFile:           env.ConfigFile(),
+		PasswordPersist:      passwordpersist.File(),
+		Authorizer:           authorizer,
+		Authenticator:        auth.CombineAuthenticators(authenticators...),
 		RefreshInterval:      1 * time.Minute,
 		GRPCKeepaliveMinTime: opts.GRPCKeepaliveMinTime,
 		GRPCKeepaliveTime:    opts.GRPCKeepaliveTime,

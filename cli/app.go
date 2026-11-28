@@ -98,6 +98,7 @@ type appServices interface {
 	getProgress() *cliProgress
 	getRestoreProgress() RestoreProgress
 	notificationTemplateOptions() notifytemplate.Options
+	enableErrorNotifications() bool
 
 	stdout() io.Writer
 	Stderr() io.Writer
@@ -122,7 +123,6 @@ type advancedAppServices interface {
 	getPasswordFromFlags(ctx context.Context, isCreate, allowPersistent bool) (string, error)
 	optionsFromFlags(ctx context.Context) *repo.Options
 	runAppWithContext(command *kingpin.CmdClause, callback func(ctx context.Context) error) error
-	enableErrorNotifications() bool
 }
 
 // App contains per-invocation flags and state of Kopia CLI.

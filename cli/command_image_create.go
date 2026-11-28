@@ -21,6 +21,7 @@ import (
 	"github.com/kopia/kopia/internal/units"
 	"github.com/kopia/kopia/repo"
 	"github.com/kopia/kopia/repo/compression"
+	"github.com/kopia/kopia/repo/logging"
 	"github.com/kopia/kopia/snapshot"
 	"github.com/kopia/kopia/snapshot/image"
 	"github.com/kopia/kopia/snapshot/image/blockdev"
@@ -92,6 +93,14 @@ type commandImageCreate struct {
 	progress image.Progress
 	uploaded atomic.Int64
 
+	// logTail keeps the end of the run's log for its record in the
+	// repository. finalStatus and finalErr are the outcome of the run once
+	// it ended, and finalDone tells whether they were recorded and notified.
+	logTail     *imageLogTail
+	finalStatus *disksource.RunStatus
+	finalErr    error
+	finalDone   bool
+
 	svc appServices
 	out textOutput
 }
@@ -135,6 +144,18 @@ func (c *commandImageCreate) runWithWriter(ctx context.Context) (err error) {
 
 	c.runStart = clock.Now()
 	c.doneDisks = map[uint32]bool{}
+
+	// the run's record in the repository carries the end of its log
+	c.logTail = &imageLogTail{}
+	ctx = logging.WithAdditionalLogger(ctx, c.logTail.loggerFactory)
+
+	// a run that could not record its outcome over its own connection,
+	// because it was lost or never made, records it over a new one
+	defer func() {
+		if !errors.Is(err, disksource.ErrAlreadyRunning) {
+			c.finishRunWithNewConnection(ctx, err)
+		}
+	}()
 
 	if lc, err := repo.LoadConfigFromFile(c.svc.repositoryConfigFileName()); err == nil {
 		c.connectionDigest = recoverymedia.ConnectionDigest(lc)
@@ -319,6 +340,8 @@ func (c *commandImageCreate) run(ctx context.Context, rep repo.RepositoryWriter)
 			if werr := disksource.WriteRunStatus(disksource.StatusPath(statePath), status); werr != nil {
 				log(ctx).Errorf("%v", werr)
 			}
+
+			c.finishRun(ctx, rep, status, err)
 		}()
 	}
 
@@ -381,6 +404,7 @@ func (c *commandImageCreate) imageDisks(ctx context.Context, rep repo.Repository
 		uploadedBefore := c.uploaded.Load()
 		monitor = startImageRunMonitor(ctx, filepath.Dir(statePath), c.connectionDigest, status.StartTime, c.volumes, len(plans), &c.progress,
 			func() int64 { return c.uploaded.Load() - uploadedBefore }, cancel)
+		monitor.startRecords(ctx, rep, c.logTail.Lines)
 
 		defer monitor.close(ctx)
 	}

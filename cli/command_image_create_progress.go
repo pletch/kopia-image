@@ -10,6 +10,7 @@ import (
 	"github.com/pkg/errors"
 
 	"github.com/kopia/kopia/internal/clock"
+	"github.com/kopia/kopia/repo"
 	"github.com/kopia/kopia/snapshot/image"
 	"github.com/kopia/kopia/snapshot/image/disksource"
 )
@@ -111,8 +112,17 @@ func (m *imageRunMonitor) update(ctx context.Context) {
 		m.cancel()
 	}
 
+	if err := disksource.WriteRunProgress(m.progressPath, m.currentProgress()); err != nil {
+		log(ctx).Debugf("%v", err)
+	}
+}
+
+// currentProgress returns the run's progress now.
+func (m *imageRunMonitor) currentProgress() *disksource.RunProgress {
 	m.mu.Lock()
-	p := &disksource.RunProgress{
+	defer m.mu.Unlock()
+
+	return &disksource.RunProgress{
 		PID:              os.Getpid(),
 		Volumes:          m.volumes,
 		StartTime:        m.start,
@@ -125,11 +135,32 @@ func (m *imageRunMonitor) update(ctx context.Context) {
 		Stopping:         m.stopping.Load(),
 		Repository:       m.repository,
 	}
-	m.mu.Unlock()
+}
 
-	if err := disksource.WriteRunProgress(m.progressPath, p); err != nil {
-		log(ctx).Debugf("%v", err)
-	}
+// startRecords saves the run's record to the repository now and every
+// disksource.RunRecordInterval until the monitor closes, so that other
+// computers see that this one is imaging. A record that cannot be saved is
+// only logged.
+func (m *imageRunMonitor) startRecords(ctx context.Context, rep repo.RepositoryWriter, logLines func() []string) {
+	src := imageRunSource(rep)
+
+	m.wg.Go(func() {
+		t := time.NewTicker(disksource.RunRecordInterval)
+		defer t.Stop()
+
+		for {
+			r := disksource.NewRunningRecord(src, clock.Now(), m.currentProgress(), logLines())
+			if err := saveImageRunRecord(ctx, rep, r); err != nil {
+				log(ctx).Debugf("unable to save the image run record: %v", err)
+			}
+
+			select {
+			case <-m.done:
+				return
+			case <-t.C:
+			}
+		}
+	})
 }
 
 func (m *imageRunMonitor) removeStaleStopRequest() {

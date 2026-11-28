@@ -162,7 +162,33 @@ func (a aclEntriesAuthorizer) ContentAccessLevel() AccessLevel {
 }
 
 func (a aclEntriesAuthorizer) ManifestAccessLevel(labels map[string]string) AccessLevel {
-	return acl.EffectivePermissions(a.username, a.hostname, labels, a.entries)
+	level := acl.EffectivePermissions(a.username, a.hostname, labels, a.entries)
+
+	if labels[manifest.TypeLabelKey] == snapshot.ImageRunManifestType {
+		level = max(level, imageRunAccessLevel(acl.EffectivePermissions(a.username, a.hostname, map[string]string{
+			manifest.TypeLabelKey:  snapshot.ManifestType,
+			snapshot.HostnameLabel: labels[snapshot.HostnameLabel],
+			snapshot.UsernameLabel: labels[snapshot.UsernameLabel],
+		}, a.entries)))
+	}
+
+	return level
+}
+
+// imageRunAccessLevel is the access to the image run records of a host and
+// user that a level of access to its snapshots gives. Who can read the
+// snapshots can read the records. Who can add snapshots, as a computer that
+// may only append its own, can also replace the records, which only tell
+// how its runs went: each save of a record deletes the one before.
+func imageRunAccessLevel(snapshots AccessLevel) AccessLevel {
+	switch {
+	case snapshots >= AccessLevelAppend:
+		return AccessLevelFull
+	case snapshots >= AccessLevelRead:
+		return AccessLevelRead
+	default:
+		return AccessLevelNone
+	}
 }
 
 // DefaultAuthorizer returns Authorizer that will fetch ACLs from the repository

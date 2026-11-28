@@ -208,6 +208,28 @@ type ImageDriversResponse struct {
 	Hosts []image.HostDrivers `json:"hosts"`
 }
 
+// ImageRunsResponse lists the image run records that the server's
+// connection to the repository may read: the run going or the last run of
+// each computer and user, ordered by host and user.
+type ImageRunsResponse struct {
+	Runs          []*ImageRun `json:"runs"`
+	LocalHost     string      `json:"localHost"`
+	LocalUsername string      `json:"localUsername"`
+
+	// ServerTime is when the server listed the runs, to tell how old their
+	// records are without trusting the browser's clock.
+	ServerTime time.Time `json:"serverTime"`
+}
+
+// ImageRun is the record of an image run.
+type ImageRun struct {
+	disksource.RunRecord
+
+	// Lost is set for a run that stopped saving its record while going, as
+	// when the computer lost power or its connection to the repository.
+	Lost bool `json:"lost,omitempty"`
+}
+
 // RunImageTaskResponse is the response of starting the scheduled image task.
 type RunImageTaskResponse struct {
 	// Task is the full name of the task started.

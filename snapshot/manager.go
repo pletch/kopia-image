@@ -17,6 +17,12 @@ import (
 // ManifestType is the value of the "type" label for snapshot manifests.
 const ManifestType = "snapshot"
 
+// ImageRunManifestType is the value of the "type" label for the records of
+// "kopia image create" runs, which carry the host and user labels of
+// snapshots. Repository servers allow access to the records of a host and
+// user as to its snapshots.
+const ImageRunManifestType = "image-run"
+
 // Manifest labels identifying snapshots.
 const (
 	UsernameLabel = "username"

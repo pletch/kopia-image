@@ -178,6 +178,31 @@ another run in progress leaves the file to that run. The tasks also exit with a
 non-zero code on failure, which Task Scheduler records as the last result.
 Point your monitoring at either.
 
+Each run also saves a record to the repository, which other computers and the
+repository server can read: when it starts and every 5 minutes, what it is
+imaging and how far it got, and when it ends, whether it succeeded, the error
+and the last 100 lines of its log. A record of a going run that is not updated
+for 15 minutes belongs to a run that ended without saying so, as when the
+computer lost power or its connection. Each computer has one record, which
+every save replaces. The web UI's `/api/v1/images/runs` lists the records its
+connection may read.
+
+Through a [repository server](../../repository-server/) with ACLs, an account
+can read a computer's records if it can read that computer's snapshots, and
+replace them if it can add snapshots. To let one account see every computer's
+runs, give it read access to all snapshots:
+
+```shell
+kopia server acl add --user admin@server --access READ --target type=snapshot
+```
+
+Or give it the records alone, with `--target type=image-run`. Without ACLs,
+each user sees only their own runs.
+
+A failed run also sends the repository's notifications (`kopia notification
+profile`), as other commands do when they fail; through a repository server,
+the server sends them.
+
 ## Retention
 
 Set retention on the image source like any other source:
@@ -422,9 +447,9 @@ ransomware running on it. Two layers keep images out of its reach:
   ```shell
   kopia server acl enable
   kopia server acl add --user '*@*' --access APPEND --overwrite \
-    --target 'type:snapshot,username:OWN_USER,hostname:OWN_HOST'
+    --target type=snapshot,username=OWN_USER,hostname=OWN_HOST
   kopia server acl add --user '*@*' --access READ --overwrite \
-    --target 'type:policy,username:OWN_USER,hostname:OWN_HOST'
+    --target type=policy,username=OWN_USER,hostname=OWN_HOST
   ```
 
   Set image retention on the server with full access. Run maintenance on the

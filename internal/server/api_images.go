@@ -391,6 +391,32 @@ func handleImagesDrivers(ctx context.Context, rc requestContext) (any, *apiError
 	return &serverapi.ImageDriversResponse{Hosts: inv}, nil
 }
 
+// handleImagesRuns lists the image run records of every computer that the
+// server's connection may read; through a repository server, its access
+// rules decide which, as for snapshots.
+func handleImagesRuns(ctx context.Context, rc requestContext) (any, *apiError) {
+	records, err := disksource.ListRunRecords(ctx, rc.rep)
+	if err != nil {
+		return nil, internalServerError(err)
+	}
+
+	co := rc.rep.ClientOptions()
+	now := clock.Now()
+
+	resp := &serverapi.ImageRunsResponse{
+		Runs:          []*serverapi.ImageRun{},
+		LocalHost:     co.Hostname,
+		LocalUsername: co.Username,
+		ServerTime:    now,
+	}
+
+	for _, r := range records {
+		resp.Runs = append(resp.Runs, &serverapi.ImageRun{RunRecord: *r, Lost: r.Lost(now)})
+	}
+
+	return resp, nil
+}
+
 // handleImagesDisks lists the disks of the server's computer that the image
 // schedule can image.
 func handleImagesDisks(_ context.Context, rc requestContext) (any, *apiError) {
