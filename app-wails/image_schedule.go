@@ -189,12 +189,20 @@ func (s *shell) installImageSchedule(repoID string, settings *imageScheduleSetti
 		return err
 	}
 
-	args, err := settings.installArgs(s.configs.configFile(repoID), id)
+	cfg := s.configs.configFile(repoID)
+
+	args, err := settings.installArgs(cfg, id)
 	if err != nil {
 		return err
 	}
 
-	return s.runImageScheduleRequest("install", id, args)
+	// the account that approves the prompt may not be this one
+	password, err := s.repositoryPassword(cfg)
+	if err != nil {
+		return err
+	}
+
+	return s.runImageScheduleRequest("install", id, args, password)
 }
 
 // removeImageSchedule removes the scheduled image tasks and their copy of
@@ -205,7 +213,7 @@ func (s *shell) removeImageSchedule() error {
 		return err
 	}
 
-	return s.runImageScheduleRequest("remove", id, []string{"image", "schedule", "remove", "--request-id", id})
+	return s.runImageScheduleRequest("remove", id, []string{"image", "schedule", "remove", "--request-id", id}, "")
 }
 
 // updateImageSchedule makes the scheduled image tasks run the kopia that
@@ -217,7 +225,7 @@ func (s *shell) updateImageSchedule() error {
 		return err
 	}
 
-	return s.runImageScheduleRequest("update", id, []string{"image", "schedule", "update", "--request-id", id})
+	return s.runImageScheduleRequest("update", id, []string{"image", "schedule", "update", "--request-id", id}, "")
 }
 
 // pauseImageSchedule keeps the scheduled image tasks from starting, or lets
@@ -234,23 +242,22 @@ func (s *shell) pauseImageSchedule(resume bool) error {
 		operation = "resume"
 	}
 
-	return s.runImageScheduleRequest(operation, id, []string{"image", "schedule", operation, "--request-id", id})
+	return s.runImageScheduleRequest(operation, id, []string{"image", "schedule", operation, "--request-id", id}, "")
 }
 
 // runImageScheduleRequest runs kopia as administrator without a window and
 // reports why it failed from the outcome kopia records under the request ID.
-func (s *shell) runImageScheduleRequest(operation, id string, args []string) error {
+// password, when not "", goes to kopia through a pipe.
+func (s *shell) runImageScheduleRequest(operation, id string, args []string, password string) error {
 	if !s.elevationMu.TryLock() {
 		return errElevationBusy
 	}
 	defer s.elevationMu.Unlock()
 
-	run := s.runElevated
-	if run == nil {
-		run = runElevatedHidden
-	}
+	s.setElevationStage(stagePrompt)
+	defer s.setElevationStage(stageNone)
 
-	code, err := run(s.kopiaPath, args, imageScheduleTimeout)
+	code, err := s.elevatedHidden()(s.kopiaPath, args, password, imageScheduleTimeout)
 	if err != nil {
 		return err
 	}

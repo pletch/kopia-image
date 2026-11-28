@@ -12,6 +12,7 @@ type commandImage struct {
 	ls             commandImageLs
 	restore        commandImageRestore
 	files          commandImageRestoreFiles
+	password       commandImagePassword
 	schedule       commandImageSchedule
 	stop           commandImageStop
 }
@@ -29,6 +30,7 @@ func (c *commandImage) setup(svc advancedAppServices, parent commandParent) {
 	c.ls.setup(svc, cmd)
 	c.restore.setup(svc, cmd)
 	c.files.setup(svc, cmd)
+	c.password.setup(svc, cmd)
 	c.schedule.setup(svc, cmd)
 	c.stop.setup(svc, cmd)
 }

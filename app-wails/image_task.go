@@ -16,8 +16,9 @@ const imageTaskTimeout = 2 * time.Minute
 var errElevationBusy = errors.New("an administrator prompt is already open")
 
 // elevatedRunner runs a program as an administrator after the UAC prompt
-// and returns its exit code; tests replace it.
-type elevatedRunner func(exe string, args []string, timeout time.Duration) (uint32, error)
+// and returns its exit code; tests replace it. A secret other than "" is
+// handed to the program with --password-pipe.
+type elevatedRunner func(exe string, args []string, secret string, timeout time.Duration) (uint32, error)
 
 // runImageTaskElevated starts the scheduled image task with
 // "kopia image schedule run" as an administrator, after the UAC prompt. The
@@ -30,12 +31,11 @@ func (s *shell) runImageTaskElevated() error {
 	}
 	defer s.elevationMu.Unlock()
 
-	run := s.runElevated
-	if run == nil {
-		run = runElevatedHidden
-	}
+	s.setElevationStage(stagePrompt)
 
-	code, err := run(s.kopiaPath, []string{"image", "schedule", "run"}, imageTaskTimeout)
+	defer s.setElevationStage(stageNone)
+
+	code, err := s.elevatedHidden()(s.kopiaPath, []string{"image", "schedule", "run"}, "", imageTaskTimeout)
 	if err != nil {
 		return err
 	}

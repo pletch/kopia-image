@@ -460,6 +460,16 @@ func (h *proxyHandler) serveShim(w http.ResponseWriter, r *http.Request, repoID 
 
 		w.WriteHeader(http.StatusNoContent)
 
+	case "elevation-status":
+		var req struct{}
+
+		if !decodeJSONRequest(w, r, &req) {
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"stage": h.host.currentElevationStage()})
+
 	case "run-image-task":
 		serveElevated(w, r, "started", func(*struct{}) error { return h.host.runImageTaskElevated() })
 

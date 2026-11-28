@@ -54,6 +54,14 @@
     installImageSchedule: function (settings) {
       return postElevated("install-image-schedule", settings);
     },
+    // What an administrator request the page waits for is doing: "prompt"
+    // until the administrator prompt is approved, "running" until kopia
+    // ends, "" when none is open.
+    elevationStage: function () {
+      return postJSON("elevation-status", {}).then(function (v) {
+        return v.stage;
+      });
+    },
     // Removes the scheduled image tasks, as an administrator after the UAC
     // prompt. Resolves to "done" or "canceled".
     removeImageSchedule: function () {

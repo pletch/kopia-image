@@ -338,7 +338,7 @@ func TestStartupPage_escapesServerOutput(t *testing.T) {
 }
 
 // refuseElevation fails a test that would show an administrator prompt.
-func refuseElevation(string, []string, time.Duration) (uint32, error) {
+func refuseElevation(string, []string, string, time.Duration) (uint32, error) {
 	return 0, errors.New("a test must not ask for administrator rights")
 }
 
@@ -360,7 +360,7 @@ func TestServeShim_runImageTask(t *testing.T) {
 	var gotArgs []string
 
 	sh := &shell{servers: map[string]*repoServer{}, kopiaPath: `C:\Program Files\KopiaUI\kopia.exe`}
-	sh.runElevated = func(exe string, args []string, _ time.Duration) (uint32, error) {
+	sh.runElevated = func(exe string, args []string, _ string, _ time.Duration) (uint32, error) {
 		gotExe, gotArgs = exe, args
 		return 0, nil
 	}
@@ -374,12 +374,12 @@ func TestServeShim_runImageTask(t *testing.T) {
 		t.Fatalf("ran %q %q", gotExe, gotArgs)
 	}
 
-	sh.runElevated = func(string, []string, time.Duration) (uint32, error) { return 0, errElevationCanceled }
+	sh.runElevated = func(string, []string, string, time.Duration) (uint32, error) { return 0, errElevationCanceled }
 	if rec := run(sh); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"canceled"`) {
 		t.Fatalf("declined prompt: got %v: %s", rec.Code, rec.Body)
 	}
 
-	sh.runElevated = func(string, []string, time.Duration) (uint32, error) { return 1, nil }
+	sh.runElevated = func(string, []string, string, time.Duration) (uint32, error) { return 1, nil }
 	if rec := run(sh); rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "exit code 1") {
 		t.Fatalf("failed run: got %v: %s", rec.Code, rec.Body)
 	}

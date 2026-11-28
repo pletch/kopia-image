@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -90,7 +91,7 @@ func TestImageScheduleSettings_rejects(t *testing.T) {
 func fakeKopia(t *testing.T, dir string, outcome func(args []string) imageScheduleOutcome, ran *[][]string) elevatedRunner {
 	t.Helper()
 
-	return func(_ string, args []string, _ time.Duration) (uint32, error) {
+	return func(_ string, args []string, _ string, _ time.Duration) (uint32, error) {
 		*ran = append(*ran, args)
 
 		o := outcome(args)
@@ -113,11 +114,21 @@ func fakeKopia(t *testing.T, dir string, outcome func(args []string) imageSchedu
 	}
 }
 
+// testRepoPassword is what scheduleShell's readPassword returns.
+const testRepoPassword = "repo password"
+
 func scheduleShell(t *testing.T) *shell {
 	t.Helper()
 
 	sh := &shell{servers: map[string]*repoServer{}, configs: &configStore{dir: t.TempDir()}, imageStateDir: t.TempDir()}
 	sh.servers[defaultRepoID] = newRepoServer(defaultRepoID, sh)
+	sh.readPassword = func(configFile string) (string, error) {
+		if configFile != sh.configs.configFile(defaultRepoID) {
+			return "", fmt.Errorf("password of %v", configFile)
+		}
+
+		return testRepoPassword, nil
+	}
 
 	return sh
 }
@@ -151,7 +162,7 @@ func TestInstallImageSchedule(t *testing.T) {
 	}
 
 	// an outcome of another request does not count
-	sh.runElevated = func(string, []string, time.Duration) (uint32, error) { return 2, nil }
+	sh.runElevated = func(string, []string, string, time.Duration) (uint32, error) { return 2, nil }
 
 	err = sh.installImageSchedule(defaultRepoID, validScheduleSettings())
 	if err == nil || !strings.Contains(err.Error(), "exit code 2") {
@@ -159,7 +170,7 @@ func TestInstallImageSchedule(t *testing.T) {
 	}
 
 	// a declined prompt
-	sh.runElevated = func(string, []string, time.Duration) (uint32, error) { return 0, errElevationCanceled }
+	sh.runElevated = func(string, []string, string, time.Duration) (uint32, error) { return 0, errElevationCanceled }
 
 	if err := sh.installImageSchedule(defaultRepoID, validScheduleSettings()); !errors.Is(err, errElevationCanceled) {
 		t.Fatalf("got %v", err)
@@ -252,7 +263,7 @@ func TestServeShim_createImageAndRecoveryMedia(t *testing.T) {
 		return nil
 	}
 
-	sh.runDetached = func(exe string, args []string) error {
+	sh.runDetached = func(exe string, args []string, _ string) error {
 		detached = append(detached, append([]string{exe}, args...))
 		return nil
 	}
@@ -366,7 +377,7 @@ func TestServeShim_createImageAndRecoveryMedia(t *testing.T) {
 	}
 
 	// a declined prompt
-	sh.runDetached = func(string, []string) error { return errElevationCanceled }
+	sh.runDetached = func(string, []string, string) error { return errElevationCanceled }
 
 	if rec := post("create-image", `{"volumes":["C:"]}`); !strings.Contains(rec.Body.String(), `"canceled"`) {
 		t.Fatalf("declined: got %v: %s", rec.Code, rec.Body)
@@ -501,5 +512,114 @@ func TestImageScheduleSettings_diskSchedules(t *testing.T) {
 		if _, err := s.installArgs("cfg", "id"); !errors.Is(err, errInvalidSchedule) {
 			t.Errorf("%v: got %v, want an invalid schedule", name, err)
 		}
+	}
+}
+
+// TestRepositoryPasswordGoesToElevatedKopia checks that the commands that open
+// the repository get its password through the runner, for when another
+// account approves the prompt, and that the others get none.
+func TestRepositoryPasswordGoesToElevatedKopia(t *testing.T) {
+	sh := scheduleShell(t)
+
+	var secrets []string
+
+	ran := fakeKopia(t, sh.imageStateDir, func([]string) imageScheduleOutcome {
+		return imageScheduleOutcome{Success: true}
+	}, new([][]string))
+
+	sh.runElevated = func(exe string, args []string, secret string, timeout time.Duration) (uint32, error) {
+		secrets = append(secrets, secret)
+		return ran(exe, args, secret, timeout)
+	}
+
+	sh.runDetached = func(_ string, _ []string, secret string) error {
+		secrets = append(secrets, secret)
+		return nil
+	}
+
+	if err := sh.installImageSchedule(defaultRepoID, validScheduleSettings()); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := sh.startImage(defaultRepoID, []string{"C:"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := sh.removeImageSchedule(); err != nil {
+		t.Fatal(err)
+	}
+
+	if want := []string{testRepoPassword, testRepoPassword, ""}; !slices.Equal(secrets, want) {
+		t.Fatalf("secrets %q, want %q", secrets, want)
+	}
+}
+
+// TestUnreadablePasswordStopsBeforePrompt checks that no administrator prompt
+// opens when the password cannot be handed over.
+func TestUnreadablePasswordStopsBeforePrompt(t *testing.T) {
+	sh := scheduleShell(t)
+	sh.readPassword = func(string) (string, error) { return "", errors.New("not saved") }
+	sh.runElevated = refuseElevation
+	sh.runDetached = func(string, []string, string) error {
+		t.Fatal("prompted")
+		return nil
+	}
+
+	if err := sh.installImageSchedule(defaultRepoID, validScheduleSettings()); err == nil || !strings.Contains(err.Error(), "not saved") {
+		t.Fatalf("install: %v", err)
+	}
+
+	if err := sh.startImage(defaultRepoID, []string{"C:"}); err == nil {
+		t.Fatal("create image did not fail")
+	}
+}
+
+// TestServeShim_elevationStage checks that the page can tell an open
+// administrator prompt from kopia running after it, and from neither.
+func TestServeShim_elevationStage(t *testing.T) {
+	sh := scheduleShell(t)
+
+	stage := func() string {
+		r := httptest.NewRequest(http.MethodPost, shimPrefix+"elevation-status", strings.NewReader("{}"))
+		r.Header.Set(windowNameHeader, windowName(defaultRepoID))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Sec-Fetch-Site", "same-origin")
+
+		rec := httptest.NewRecorder()
+		(&proxyHandler{host: sh}).ServeHTTP(rec, r)
+
+		var v struct{ Stage string }
+		if err := json.NewDecoder(rec.Body).Decode(&v); err != nil {
+			t.Fatalf("%v: %v", rec.Code, err)
+		}
+
+		return v.Stage
+	}
+
+	if got := stage(); got != stageNone {
+		t.Fatalf("before: %q", got)
+	}
+
+	var during string
+
+	ran := fakeKopia(t, sh.imageStateDir, func([]string) imageScheduleOutcome {
+		return imageScheduleOutcome{Success: true}
+	}, new([][]string))
+
+	sh.runElevated = func(exe string, args []string, secret string, timeout time.Duration) (uint32, error) {
+		during = stage()
+		return ran(exe, args, secret, timeout)
+	}
+
+	if err := sh.installImageSchedule(defaultRepoID, validScheduleSettings()); err != nil {
+		t.Fatal(err)
+	}
+
+	if during != stagePrompt {
+		t.Fatalf("during: %q", during)
+	}
+
+	if got := stage(); got != stageNone {
+		t.Fatalf("after: %q", got)
 	}
 }

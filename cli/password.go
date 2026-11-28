@@ -73,6 +73,18 @@ func (c *App) getPasswordFromFlags(ctx context.Context, isCreate, allowPersisten
 	case c.password != "":
 		// password provided via --password flag or KOPIA_PASSWORD environment variable
 		return strings.TrimSpace(c.password), nil
+	case c.passwordPipe != "":
+		// handed over by Kopia-Image; the pipe can be read only once
+		if c.pipedPassword == nil {
+			pass, err := readPasswordPipe(c.passwordPipe)
+			if err != nil {
+				return "", err
+			}
+
+			c.pipedPassword = &pass
+		}
+
+		return *c.pipedPassword, nil
 	case isCreate:
 		// this is a new repository, ask for password
 		return askForNewRepositoryPassword(c.stdoutWriter)

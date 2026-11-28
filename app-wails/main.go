@@ -21,6 +21,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -111,6 +112,13 @@ type shell struct {
 	// runElevated is nil except in tests: runElevatedHidden is used.
 	runElevated elevatedRunner
 
+	// elevationStage tells the web UI what an elevated run waits for, see
+	// elevationStage.
+	elevationStage atomic.Value
+
+	// readPassword is nil except in tests: kopia prints it.
+	readPassword func(configFile string) (string, error)
+
 	// imageStateDir is "" except in tests: ProgramData\kopia is used.
 	imageStateDir string
 
@@ -118,7 +126,7 @@ type shell struct {
 	runConsole consoleRunner
 
 	// runDetached is nil except in tests: runElevatedDetached is used.
-	runDetached func(exe string, args []string) error
+	runDetached func(exe string, args []string, secret string) error
 
 	// saveISO is nil except in tests: a save dialog is shown.
 	saveISO isoSaveDialog

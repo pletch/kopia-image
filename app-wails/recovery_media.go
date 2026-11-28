@@ -24,7 +24,36 @@ func (s *shell) elevatedConsole() consoleRunner {
 		return s.runConsole
 	}
 
-	return runElevatedConsole
+	return func(exe string, args []string) error {
+		return runElevatedConsole(s.promptOwner(), exe, args)
+	}
+}
+
+// elevatedHidden returns how to run a program as administrator without a
+// window and wait for it.
+func (s *shell) elevatedHidden() elevatedRunner {
+	if s.runElevated != nil {
+		return s.runElevated
+	}
+
+	return func(exe string, args []string, secret string, timeout time.Duration) (uint32, error) {
+		return runElevatedHidden(s.promptOwner(), exe, args, secret, func() { s.setElevationStage(stageRunning) }, timeout)
+	}
+}
+
+// promptOwner is the native handle of KopiaUI's window, which administrator
+// prompts belong to so that Windows shows them in front, or 0 without one.
+func (s *shell) promptOwner() uintptr {
+	if s.app == nil {
+		return 0
+	}
+
+	w, ok := s.app.Window.GetByName(mainWindowName)
+	if !ok {
+		return 0
+	}
+
+	return uintptr(w.NativeWindow())
 }
 
 // maxDriverHosts bounds the computers whose drivers media is built with.
@@ -198,12 +227,17 @@ func (s *shell) startImage(repoID string, volumes []string) error {
 	args = append(args, volumes...)
 	args = append(args, "--request-id", id)
 
-	run := s.runDetached
-	if run == nil {
-		run = runElevatedDetached
+	// the account that approves the prompt may not be this one
+	password, err := s.repositoryPassword(s.configs.configFile(repoID))
+	if err != nil {
+		return err
 	}
 
-	return run(s.kopiaPath, args)
+	if s.runDetached != nil {
+		return s.runDetached(s.kopiaPath, args, password)
+	}
+
+	return runElevatedDetached(s.promptOwner(), s.kopiaPath, args, password)
 }
 
 // stopImage asks the image run in progress to stop, as administrator after
@@ -214,5 +248,5 @@ func (s *shell) stopImage() error {
 		return err
 	}
 
-	return s.runImageScheduleRequest("stop", id, []string{"image", "stop", "--request-id", id})
+	return s.runImageScheduleRequest("stop", id, []string{"image", "stop", "--request-id", id}, "")
 }

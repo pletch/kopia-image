@@ -19,6 +19,10 @@ const (
 	otherFingerprint = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
 )
 
+// testChildren are other parts the test binary can play when a test starts
+// it: each returns false when the environment does not ask for it.
+var testChildren []func() bool
+
 // TestMain lets the test binary stand in for kopia: started with
 // fakeServerEnv set, it behaves like "kopia server start" as far as the shell
 // can tell and never runs tests.
@@ -26,6 +30,12 @@ func TestMain(m *testing.M) {
 	if dir := os.Getenv(fakeServerEnv); dir != "" {
 		runFakeServer(dir)
 		return
+	}
+
+	for _, child := range testChildren {
+		if child() {
+			return
+		}
 	}
 
 	os.Exit(m.Run())

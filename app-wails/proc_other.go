@@ -15,12 +15,12 @@ func hideConsoleWindow(*exec.Cmd) {}
 func electronKopiaUIRunning() bool { return false }
 
 // runElevatedConsole is used only on Windows.
-func runElevatedConsole(string, []string) error {
+func runElevatedConsole(uintptr, string, []string) error {
 	return errors.New("recovery media can be created only on Windows")
 }
 
 // runElevatedHidden is used only on Windows.
-func runElevatedHidden(string, []string, time.Duration) (uint32, error) {
+func runElevatedHidden(uintptr, string, []string, string, func(), time.Duration) (uint32, error) {
 	return 0, errors.New("administrator rights can be requested only on Windows")
 }
 
@@ -30,7 +30,7 @@ func kopiaStateDir() (string, error) {
 }
 
 // runElevatedDetached is used only on Windows.
-func runElevatedDetached(string, []string) error {
+func runElevatedDetached(uintptr, string, []string, string) error {
 	return errors.New("disk images are created only on Windows")
 }
 
