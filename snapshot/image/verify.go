@@ -2,6 +2,8 @@ package image
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/pkg/errors"
@@ -29,6 +31,38 @@ const ContentLookups = 256
 // many minutes. When progress is set, it is told how many of the distinct
 // contents were checked, out of how many.
 func VerifyObject(ctx context.Context, rep repo.Repository, oid object.ID, parallel int, progress func(done, total int64)) (map[content.ID]content.Info, error) {
+	infos, err := lookupObjectContents(ctx, rep, oid, parallel, progress)
+	if err != nil {
+		return nil, err
+	}
+
+	// a content marked deleted is still readable today, but maintenance
+	// drops it once it is old enough, so the image would lose it.
+	if deleted := deletedContents(infos); len(deleted) > 0 {
+		return nil, errors.Errorf("content %v is marked deleted", deleted[0])
+	}
+
+	return infos, nil
+}
+
+// deletedContents returns the contents in infos that are marked deleted.
+func deletedContents(infos map[content.ID]content.Info) []content.ID {
+	var out []content.ID
+
+	for id, info := range infos {
+		if info.Deleted {
+			out = append(out, id)
+		}
+	}
+
+	slices.SortFunc(out, func(a, b content.ID) int { return strings.Compare(a.String(), b.String()) })
+
+	return out
+}
+
+// lookupObjectContents returns the index entries of every content of an
+// image object, deleted ones included, asking about parallel at once.
+func lookupObjectContents(ctx context.Context, rep repo.Repository, oid object.ID, parallel int, progress func(done, total int64)) (map[content.ID]content.Info, error) {
 	ids, err := objectContents(ctx, rep, oid)
 	if err != nil {
 		return nil, err
@@ -67,12 +101,6 @@ func VerifyObject(ctx context.Context, rep repo.Repository, oid object.ID, paral
 			info, err := rep.ContentInfo(ctx, id)
 			if err != nil {
 				return errors.Wrapf(err, "error getting content info for %v", id)
-			}
-
-			// a content marked deleted is still readable today, but maintenance
-			// drops it once it is old enough, so the image would lose it.
-			if info.Deleted {
-				return errors.Errorf("content %v is marked deleted", id)
 			}
 
 			mu.Lock()
