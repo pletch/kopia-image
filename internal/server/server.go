@@ -994,28 +994,34 @@ func (s *Server) ServeStaticFiles(m *mux.Router, fs http.FileSystem) {
 
 // Options encompasses all API server options.
 type Options struct {
-	ConfigFile               string
-	ConnectOptions           *repo.ConnectOptions
-	RefreshInterval          time.Duration
-	GRPCKeepaliveMinTime     time.Duration
-	GRPCKeepaliveTime        time.Duration
-	GRPCKeepaliveTimeout     time.Duration
-	MaxConcurrency           int
-	Authenticator            auth.Authenticator
-	Authorizer               auth.Authorizer
-	PasswordPersist          passwordpersist.Strategy
-	AuthCookieSigningKey     string
-	LogRequests              bool
-	UIUser                   string // name of the user allowed to access the UI API
-	UIPreferencesFile        string // name of the JSON file storing UI preferences
-	ServerControlUser        string // name of the user allowed to access the server control API
-	DisableCSRFTokenChecks   bool
-	PersistentLogs           bool
-	UITitlePrefix            string
-	DebugScheduler           bool
-	MinMaintenanceInterval   time.Duration
-	EnableErrorNotifications bool
-	NotifyTemplateOptions    notifytemplate.Options
+	ConfigFile           string
+	ConnectOptions       *repo.ConnectOptions
+	RefreshInterval      time.Duration
+	GRPCKeepaliveMinTime time.Duration
+	GRPCKeepaliveTime    time.Duration
+	GRPCKeepaliveTimeout time.Duration
+
+	// SessionAuthRecheckInterval is how often a repository client's open
+	// connection checks again that its user exists with the same password,
+	// and what the access rules allow it; zero means
+	// defaultSessionAuthRecheckInterval.
+	SessionAuthRecheckInterval time.Duration
+	MaxConcurrency             int
+	Authenticator              auth.Authenticator
+	Authorizer                 auth.Authorizer
+	PasswordPersist            passwordpersist.Strategy
+	AuthCookieSigningKey       string
+	LogRequests                bool
+	UIUser                     string // name of the user allowed to access the UI API
+	UIPreferencesFile          string // name of the JSON file storing UI preferences
+	ServerControlUser          string // name of the user allowed to access the server control API
+	DisableCSRFTokenChecks     bool
+	PersistentLogs             bool
+	UITitlePrefix              string
+	DebugScheduler             bool
+	MinMaintenanceInterval     time.Duration
+	EnableErrorNotifications   bool
+	NotifyTemplateOptions      notifytemplate.Options
 
 	// WebDAVMounts serves snapshots as read-only WebDAV under /webdav/ and makes mount requests
 	// return the WebDAV URL instead of mounting the snapshot on the server host.

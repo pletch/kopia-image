@@ -53,6 +53,13 @@ type StartServerOptions struct {
 
 	// Users are more repository users, by user@host, with their passwords.
 	Users map[string]string
+
+	// Authenticator is one more authenticator, such as of the users stored
+	// in the repository.
+	Authenticator auth.Authenticator
+
+	// SessionAuthRecheckInterval is server.Options.SessionAuthRecheckInterval.
+	SessionAuthRecheckInterval time.Duration
 }
 
 // StartServer starts a test server and returns APIServerInfo.
@@ -88,6 +95,10 @@ func StartServerContextWithOptions(ctx context.Context, t *testing.T, env *repot
 		authenticators = append(authenticators, auth.AuthenticateSingleUser(u, p))
 	}
 
+	if opts.Authenticator != nil {
+		authenticators = append(authenticators, opts.Authenticator)
+	}
+
 	s, err := server.New(ctx, &server.Options{
 		ConfigFile:           env.ConfigFile(),
 		PasswordPersist:      passwordpersist.File(),
@@ -97,11 +108,13 @@ func StartServerContextWithOptions(ctx context.Context, t *testing.T, env *repot
 		GRPCKeepaliveMinTime: opts.GRPCKeepaliveMinTime,
 		GRPCKeepaliveTime:    opts.GRPCKeepaliveTime,
 		GRPCKeepaliveTimeout: opts.GRPCKeepaliveTimeout,
-		UIUser:               TestUIUsername,
-		ServerControlUser:    TestServerControlUsername,
-		UIPreferencesFile:    filepath.Join(testutil.TempDirectory(t), "ui-pref.json"),
-		WebDAVMounts:         opts.WebDAVMounts,
-		ImageHost:            opts.ImageHost,
+
+		SessionAuthRecheckInterval: opts.SessionAuthRecheckInterval,
+		UIUser:                     TestUIUsername,
+		ServerControlUser:          TestServerControlUsername,
+		UIPreferencesFile:          filepath.Join(testutil.TempDirectory(t), "ui-pref.json"),
+		WebDAVMounts:               opts.WebDAVMounts,
+		ImageHost:                  opts.ImageHost,
 	})
 
 	require.NoError(t, err)

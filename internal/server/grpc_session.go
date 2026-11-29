@@ -76,10 +76,12 @@ func (ss *sessionSender) send(requestID int64, resp *grpcapi.SessionResponse) er
 	return nil
 }
 
-func (s *Server) authenticateGRPCSession(ctx context.Context, rep repo.Repository) (string, error) {
+// authenticateGRPCSession returns the user and password a client logged in
+// with, once they are found valid.
+func (s *Server) authenticateGRPCSession(ctx context.Context, rep repo.Repository) (username, password string, err error) {
 	md, ok := metadata.FromIncomingContext(ctx)
 	if !ok {
-		return "", status.Errorf(codes.PermissionDenied, "metadata not found in context")
+		return "", "", status.Errorf(codes.PermissionDenied, "metadata not found in context")
 	}
 
 	if u, h, p := md.Get("kopia-username"), md.Get("kopia-hostname"), md.Get("kopia-password"); len(u) == 1 && len(p) == 1 && len(h) == 1 {
@@ -87,13 +89,13 @@ func (s *Server) authenticateGRPCSession(ctx context.Context, rep repo.Repositor
 		password := p[0]
 
 		if s.authenticator.IsValid(ctx, rep, username, password) {
-			return username, nil
+			return username, password, nil
 		}
 
-		return "", status.Errorf(codes.PermissionDenied, "access denied for %v", username)
+		return "", "", status.Errorf(codes.PermissionDenied, "access denied for %v", username)
 	}
 
-	return "", status.Errorf(codes.PermissionDenied, "missing credentials")
+	return "", "", status.Errorf(codes.PermissionDenied, "missing credentials")
 }
 
 // Session handles GRPC session from a repository client.
@@ -111,15 +113,13 @@ func (s *Server) Session(srv grpcapi.KopiaRepository_SessionServer) error {
 	log := dr.LogManager().NewLogger("grpc-session")
 	ctx = contentlog.WithParams(ctx, logparam.String("span:server-session", contentlog.RandomSpanID()))
 
-	usernameAtHostname, err := s.authenticateGRPCSession(ctx, dr)
+	usernameAtHostname, password, err := s.authenticateGRPCSession(ctx, dr)
 	if err != nil {
 		return err
 	}
 
-	authz := s.authorizer.Authorize(ctx, dr, usernameAtHostname)
-	if authz == nil {
-		authz = auth.NoAccess()
-	}
+	// the user and access are checked again while the connection is open
+	sessAuth := s.newSessionAuth(ctx, dr, usernameAtHostname, password)
 
 	p, ok := peer.FromContext(ctx)
 	if !ok {
@@ -165,6 +165,15 @@ func (s *Server) Session(srv grpcapi.KopiaRepository_SessionServer) error {
 				return err
 
 			default:
+			}
+
+			// a removed user, or one whose password changed, has to log in
+			// again; the access rules may have changed too
+			authz, err := sessAuth.current(ctx)
+			if err != nil {
+				userLog(ctx).Infof("ending session of user %q: %v", usernameAtHostname, err)
+
+				return err
 			}
 
 			// enforce limits on concurrent handling
