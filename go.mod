@@ -160,4 +160,4 @@ require (
 	gopkg.in/ini.v1 v1.68.0 // indirect
 )
 
-replace github.com/kopia/htmluibuild => github.com/pletch/htmluibuild v0.0.1-0.20261128212425-15c7093c286b
+replace github.com/kopia/htmluibuild => github.com/pletch/htmluibuild v0.0.1-0.20261129000104-bdd5353ae9fd
