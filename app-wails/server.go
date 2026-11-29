@@ -33,8 +33,13 @@ const (
 	serverStopGrace      = 5 * time.Second
 	serverKillWait       = 5 * time.Second
 	errorPageLogLines    = 40
-	serverControlUser    = "server-control"
-	uiUser               = "kopia"
+
+	// serverRefreshInterval is how often the server reads the repository
+	// again, to pick up policies and sources that other computers or the
+	// repository server changed; kopia's default is 4 hours.
+	serverRefreshInterval = 15 * time.Minute
+	serverControlUser     = "server-control"
+	uiUser                = "kopia"
 
 	// maxControlResponseBytes bounds a server control API response read by controlPost.
 	maxControlResponseBytes = 1 << 20
@@ -123,6 +128,10 @@ func (s *repoServer) start() error {
 		"--shutdown-on-stdin",
 		// snapshots yield to what the person is doing
 		"--background",
+		// read policies, sources and snapshots written elsewhere, such as
+		// policy changes made on the repository server, every 15 minutes
+		// rather than every 4 hours
+		"--refresh-interval=" + serverRefreshInterval.String(),
 		"--address=127.0.0.1:0",
 		"--config-file", s.host.configs.configFile(s.id),
 	}
