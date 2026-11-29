@@ -164,23 +164,32 @@ func (a aclEntriesAuthorizer) ContentAccessLevel() AccessLevel {
 func (a aclEntriesAuthorizer) ManifestAccessLevel(labels map[string]string) AccessLevel {
 	level := acl.EffectivePermissions(a.username, a.hostname, labels, a.entries)
 
-	if labels[manifest.TypeLabelKey] == snapshot.ImageRunManifestType {
-		level = max(level, imageRunAccessLevel(acl.EffectivePermissions(a.username, a.hostname, map[string]string{
+	switch labels[manifest.TypeLabelKey] {
+	case snapshot.ImageRunManifestType, snapshot.SnapshotRunManifestType:
+		// the snapshots the record tells of: an image run's are those of a
+		// host and user, a folder's those of its path
+		snapshots := map[string]string{
 			manifest.TypeLabelKey:  snapshot.ManifestType,
 			snapshot.HostnameLabel: labels[snapshot.HostnameLabel],
 			snapshot.UsernameLabel: labels[snapshot.UsernameLabel],
-		}, a.entries)))
+		}
+
+		if p, ok := labels[snapshot.PathLabel]; ok {
+			snapshots[snapshot.PathLabel] = p
+		}
+
+		level = max(level, runRecordAccessLevel(acl.EffectivePermissions(a.username, a.hostname, snapshots, a.entries)))
 	}
 
 	return level
 }
 
-// imageRunAccessLevel is the access to the image run records of a host and
-// user that a level of access to its snapshots gives. Who can read the
-// snapshots can read the records. Who can add snapshots, as a computer that
-// may only append its own, can also replace the records, which only tell
-// how its runs went: each save of a record deletes the one before.
-func imageRunAccessLevel(snapshots AccessLevel) AccessLevel {
+// runRecordAccessLevel is the access to run records that a level of access
+// to the snapshots they tell of gives. Who can read the snapshots can read
+// the records. Who can add snapshots, as a computer that may only append its
+// own, can also replace the records, which only tell how its runs went: each
+// save of a record deletes the one before.
+func runRecordAccessLevel(snapshots AccessLevel) AccessLevel {
 	switch {
 	case snapshots >= AccessLevelAppend:
 		return AccessLevelFull

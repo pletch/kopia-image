@@ -7,12 +7,14 @@ import (
 
 	"github.com/pkg/errors"
 
+	"github.com/kopia/kopia/internal/clock"
 	"github.com/kopia/kopia/internal/serverapi"
 	"github.com/kopia/kopia/repo"
 	"github.com/kopia/kopia/repo/manifest"
 	"github.com/kopia/kopia/snapshot"
 	"github.com/kopia/kopia/snapshot/image"
 	"github.com/kopia/kopia/snapshot/policy"
+	"github.com/kopia/kopia/snapshot/snapshotrun"
 )
 
 func handleListSnapshots(ctx context.Context, rc requestContext) (any, *apiError) {
@@ -285,4 +287,30 @@ func convertSnapshotManifest(m *snapshot.Manifest) *serverapi.Snapshot {
 	}
 
 	return e
+}
+
+// handleSnapshotRuns lists the folder snapshot run records of every
+// computer that the server's connection may read; through a repository
+// server, its access rules decide which, as for the folders' snapshots.
+func handleSnapshotRuns(ctx context.Context, rc requestContext) (any, *apiError) {
+	records, err := snapshotrun.List(ctx, rc.rep)
+	if err != nil {
+		return nil, internalServerError(err)
+	}
+
+	co := rc.rep.ClientOptions()
+	now := clock.Now()
+
+	resp := &serverapi.SnapshotRunsResponse{
+		Runs:          []*serverapi.SnapshotRun{},
+		LocalHost:     co.Hostname,
+		LocalUsername: co.Username,
+		ServerTime:    now,
+	}
+
+	for _, r := range records {
+		resp.Runs = append(resp.Runs, &serverapi.SnapshotRun{Record: *r, Lost: r.Lost(now)})
+	}
+
+	return resp, nil
 }

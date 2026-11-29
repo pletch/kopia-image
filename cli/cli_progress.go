@@ -85,6 +85,25 @@ func (p *cliProgress) Enabled() bool {
 	return p.enableProgress
 }
 
+// counters returns the counts of the upload going, for snapshot run records.
+func (p *cliProgress) counters() upload.Counters {
+	p.outputMutex.Lock()
+	estimatedFiles, estimatedBytes := p.estimatedFileCount, p.estimatedTotalBytes
+	p.outputMutex.Unlock()
+
+	return upload.Counters{
+		TotalCachedBytes:   p.cachedBytes.Load(),
+		TotalHashedBytes:   p.hashedBytes.Load(),
+		TotalUploadedBytes: p.uploadedBytes.Load(),
+		EstimatedBytes:     estimatedBytes,
+		TotalCachedFiles:   p.cachedFiles.Load(),
+		TotalHashedFiles:   p.hashedFiles.Load(),
+		FatalErrorCount:    p.fatalErrorCount.Load(),
+		IgnoredErrorCount:  p.ignoredErrorCount.Load(),
+		EstimatedFiles:     estimatedFiles,
+	}
+}
+
 func (p *cliProgress) HashingFile(_ string) {
 	p.inProgressHashing.Add(1)
 }

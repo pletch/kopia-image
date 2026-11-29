@@ -23,6 +23,12 @@ const ManifestType = "snapshot"
 // user as to its snapshots.
 const ImageRunManifestType = "image-run"
 
+// SnapshotRunManifestType is the value of the "type" label for the records
+// of folder snapshot runs, which carry the host, user and path labels of the
+// folder's snapshots. Repository servers allow access to them as to the
+// snapshots.
+const SnapshotRunManifestType = "snapshot-run"
+
 // Manifest labels identifying snapshots.
 const (
 	UsernameLabel = "username"

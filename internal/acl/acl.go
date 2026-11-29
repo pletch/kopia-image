@@ -28,7 +28,7 @@ const (
 // The value can have two special placeholders - OWN_USER and OWN_VALUE representing the matched user
 // and host respectively if wildcards are being used.
 // Each target rule must have a type "type" key with a value corresponding to a manifest type
-// ("snapshot", "policy", "user", "acl", "image-run"). A special type "content" gives access to contents.
+// ("snapshot", "policy", "user", "acl", "image-run", "snapshot-run"). A special type "content" gives access to contents.
 type TargetRule map[string]string
 
 func (r TargetRule) String() string {
@@ -115,6 +115,11 @@ var allowedLabelsForType = map[string]map[string]valueValidatorFunc{
 	snapshot.ImageRunManifestType: {
 		snapshot.HostnameLabel: nonEmptyString,
 		snapshot.UsernameLabel: nonEmptyString,
+	},
+	snapshot.SnapshotRunManifestType: {
+		snapshot.HostnameLabel: nonEmptyString,
+		snapshot.UsernameLabel: nonEmptyString,
+		snapshot.PathLabel:     nonEmptyString,
 	},
 	aclManifestType: {},
 }

@@ -13,12 +13,15 @@ import (
 	"github.com/kopia/kopia/fs"
 	"github.com/kopia/kopia/fs/localfs"
 	"github.com/kopia/kopia/fs/virtualfs"
+	"github.com/kopia/kopia/internal/clock"
 	"github.com/kopia/kopia/notification"
 	"github.com/kopia/kopia/notification/notifydata"
 	"github.com/kopia/kopia/repo"
+	"github.com/kopia/kopia/repo/manifest"
 	"github.com/kopia/kopia/snapshot"
 	"github.com/kopia/kopia/snapshot/image"
 	"github.com/kopia/kopia/snapshot/policy"
+	"github.com/kopia/kopia/snapshot/snapshotrun"
 	"github.com/kopia/kopia/snapshot/upload"
 )
 
@@ -311,10 +314,23 @@ func (c *commandSnapshotCreate) snapshotSingleSource(
 
 	st.Snapshots = append(st.Snapshots, &mwe)
 
+	// the run's record in the repository, for other computers and the
+	// repository server; savedID is the snapshot saved, if any
+	var (
+		uploaded *snapshot.Manifest
+		savedID  manifest.ID
+	)
+
+	runRecord := snapshotrun.Start(ctx, rep, sourceInfo, c.svc.getProgress().counters, log(ctx).Debugf)
+
 	defer func() {
 		if finalErr != nil {
 			mwe.Error = finalErr.Error()
 		}
+
+		// a run that ended early; one that got through saved its record
+		// before its flush, and this does nothing
+		runRecord.Finish(ctx, snapshotrun.NewResult(runRecord.StartTime(), clock.Now(), uploaded, savedID, finalErr))
 	}()
 
 	var previous []*snapshot.Manifest
@@ -336,6 +352,8 @@ func (c *commandSnapshotCreate) snapshotSingleSource(
 	newDataBefore := repo.NewDataOf(rep)
 
 	manifest, finalErr := u.Upload(ctx, fsEntry, policyTree, sourceInfo, previous...)
+	uploaded = manifest
+
 	if finalErr != nil {
 		// fail-fast uploads will fail here without recording a manifest, other uploads will
 		// possibly fail later.
@@ -389,7 +407,7 @@ func (c *commandSnapshotCreate) snapshotSingleSource(
 		}
 	}
 
-	if _, finalErr = snapshot.SaveSnapshot(ctx, rep, manifest); finalErr != nil {
+	if savedID, finalErr = snapshot.SaveSnapshot(ctx, rep, manifest); finalErr != nil {
 		return errors.Wrap(finalErr, "cannot save manifest")
 	}
 
@@ -402,6 +420,10 @@ func (c *commandSnapshotCreate) snapshotSingleSource(
 			return errors.Wrap(finalErr, "unable to set manual field in scheduling policy for source")
 		}
 	}
+
+	// the record of the run goes into its source's flush; fatal errors in
+	// the snapshot, which fail the command below, fail the record too
+	runRecord.Finish(ctx, snapshotrun.NewResult(runRecord.StartTime(), clock.Now(), uploaded, savedID, nil))
 
 	if c.flushPerSource {
 		if ferr := rep.Flush(ctx); ferr != nil {

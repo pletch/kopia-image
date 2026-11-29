@@ -9,6 +9,7 @@ import (
 	"github.com/kopia/kopia/snapshot/image"
 	"github.com/kopia/kopia/snapshot/image/disksource"
 	"github.com/kopia/kopia/snapshot/image/schedule"
+	"github.com/kopia/kopia/snapshot/snapshotrun"
 )
 
 // ImagesResponse lists image snapshots, newest first within each source.
@@ -227,6 +228,26 @@ type ImageRun struct {
 
 	// Lost is set for a run that stopped saving its record while going, as
 	// when the computer lost power or its connection to the repository.
+	Lost bool `json:"lost,omitempty"`
+}
+
+// SnapshotRunsResponse lists the folder snapshot run records that the
+// server's connection to the repository may read: the run going or the last
+// run of each folder, ordered by host, user and path.
+type SnapshotRunsResponse struct {
+	Runs          []*SnapshotRun `json:"runs"`
+	LocalHost     string         `json:"localHost"`
+	LocalUsername string         `json:"localUsername"`
+
+	// ServerTime is when the server listed the runs.
+	ServerTime time.Time `json:"serverTime"`
+}
+
+// SnapshotRun is the record of a folder snapshot run.
+type SnapshotRun struct {
+	snapshotrun.Record
+
+	// Lost is set for a run that stopped saving its record while going.
 	Lost bool `json:"lost,omitempty"`
 }
 

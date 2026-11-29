@@ -83,3 +83,56 @@ func TestImageRunRecordAccess_legacy(t *testing.T) {
 	verifyManifestAccessLevel(t, auth.DefaultAuthorizer().Authorize(ctx, env.Repository, "system@pc"), record, auth.AccessLevelFull)
 	verifyManifestAccessLevel(t, auth.DefaultAuthorizer().Authorize(ctx, env.Repository, "admin@server"), record, auth.AccessLevelNone)
 }
+
+// A folder's run records are allowed as the folder's own snapshots, path
+// rules included.
+func TestSnapshotRunRecordAccess(t *testing.T) {
+	ctx, env := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
+
+	for _, e := range []*acl.Entry{
+		{User: "*@*", Target: auth.ContentRule, Access: acl.AccessLevelAppend},
+		{User: "*@*", Target: acl.TargetRule{
+			manifest.TypeLabelKey:  snapshot.ManifestType,
+			snapshot.UsernameLabel: acl.OwnUser,
+			snapshot.HostnameLabel: acl.OwnHost,
+		}, Access: acl.AccessLevelAppend},
+		{User: "admin@server", Target: acl.TargetRule{manifest.TypeLabelKey: snapshot.ManifestType}, Access: acl.AccessLevelRead},
+		{User: "docs@server", Target: acl.TargetRule{
+			manifest.TypeLabelKey:  snapshot.ManifestType,
+			snapshot.UsernameLabel: "tim",
+			snapshot.HostnameLabel: "pc",
+			snapshot.PathLabel:     "/docs",
+		}, Access: acl.AccessLevelRead},
+		{User: "ops@server", Target: acl.TargetRule{manifest.TypeLabelKey: snapshot.SnapshotRunManifestType}, Access: acl.AccessLevelRead},
+	} {
+		require.NoError(t, acl.AddACL(ctx, env.RepositoryWriter, e, false))
+	}
+
+	record := func(path string) map[string]string {
+		return map[string]string{
+			manifest.TypeLabelKey:  snapshot.SnapshotRunManifestType,
+			snapshot.HostnameLabel: "pc",
+			snapshot.UsernameLabel: "tim",
+			snapshot.PathLabel:     path,
+		}
+	}
+
+	authorizer := auth.DefaultAuthorizer()
+
+	for _, tc := range []struct {
+		user string
+		path string
+		want auth.AccessLevel
+	}{
+		{"tim@pc", "/docs", auth.AccessLevelFull},
+		{"admin@server", "/docs", auth.AccessLevelRead},
+		{"docs@server", "/docs", auth.AccessLevelRead},
+		{"docs@server", "/pictures", auth.AccessLevelNone},
+		{"ops@server", "/pictures", auth.AccessLevelRead},
+		{"tim@other", "/docs", auth.AccessLevelNone},
+	} {
+		t.Run(tc.user+tc.path, func(t *testing.T) {
+			verifyManifestAccessLevel(t, authorizer.Authorize(ctx, env.RepositoryWriter, tc.user), record(tc.path), tc.want)
+		})
+	}
+}

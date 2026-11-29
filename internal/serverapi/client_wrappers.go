@@ -270,6 +270,17 @@ func ImageRuns(ctx context.Context, c *apiclient.KopiaAPIClient) (*ImageRunsResp
 	return resp, nil
 }
 
+// SnapshotRuns lists the folder snapshot runs going and the last run of each
+// folder.
+func SnapshotRuns(ctx context.Context, c *apiclient.KopiaAPIClient) (*SnapshotRunsResponse, error) {
+	resp := &SnapshotRunsResponse{}
+	if err := c.Get(ctx, "snapshots/runs", nil, resp); err != nil {
+		return nil, errors.Wrap(err, "SnapshotRuns")
+	}
+
+	return resp, nil
+}
+
 // ImageStatus returns the status of kopia image on the server's computer.
 func ImageStatus(ctx context.Context, c *apiclient.KopiaAPIClient) (*ImageStatusResponse, error) {
 	resp := &ImageStatusResponse{}

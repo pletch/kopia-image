@@ -15,9 +15,11 @@ import (
 	"github.com/kopia/kopia/internal/uitask"
 	"github.com/kopia/kopia/notification/notifydata"
 	"github.com/kopia/kopia/repo"
+	"github.com/kopia/kopia/repo/manifest"
 	"github.com/kopia/kopia/snapshot"
 	"github.com/kopia/kopia/snapshot/image"
 	"github.com/kopia/kopia/snapshot/policy"
+	"github.com/kopia/kopia/snapshot/snapshotrun"
 	"github.com/kopia/kopia/snapshot/upload"
 )
 
@@ -338,8 +340,21 @@ func (s *sourceManager) isStopped() bool {
 	}
 }
 
-func (s *sourceManager) snapshotInternal(ctx context.Context, ctrl uitask.Controller, result *notifydata.ManifestWithError) error {
+func (s *sourceManager) snapshotInternal(ctx context.Context, ctrl uitask.Controller, result *notifydata.ManifestWithError) (err error) {
 	s.setStatus("UPLOADING")
+
+	// the run's record in the repository, for other computers and the
+	// repository server: saved in the write session, or, for a run that
+	// failed before it, in one of its own
+	recordStart := clock.Now()
+	recorded := false
+
+	defer func() {
+		// a run canceled before it started did not fail
+		if !recorded && err != nil && !errors.Is(err, context.Canceled) {
+			s.recordFailedRun(ctx, recordStart, err)
+		}
+	}()
 
 	s.setCurrentTaskID(ctrl.CurrentTaskID())
 	defer s.setCurrentTaskID("")
@@ -383,77 +398,129 @@ func (s *sourceManager) snapshotInternal(ctx context.Context, ctrl uitask.Contro
 			onUpload(numBytes)
 		},
 	}, func(ctx context.Context, w repo.RepositoryWriter) error {
-		userLog(ctx).Debugf("uploading %v", s.src)
+		recorded = true
 
-		u := upload.NewUploader(w)
-
-		ctrl.OnCancel(u.Cancel)
-
-		policyTree, err := policy.TreeForSource(ctx, w, s.src)
-		if err != nil {
-			return errors.Wrap(err, "unable to create policy getter")
-		}
-
-		// set up progress that will keep counters and report to the uitask.
-		prog := &uitaskProgress{
-			p:    s.progress,
-			ctrl: ctrl,
-		}
-		u.Progress = prog
-		onUpload = func(numBytes int64) {
-			u.Progress.UploadedBytes(numBytes)
-		}
-
-		userLog(ctx).Debugf("starting upload of %v", s.src)
-		s.setUploader(u)
-
-		newDataBefore := repo.NewDataOf(w)
-
-		manifest, err := u.Upload(ctx, localEntry, policyTree, s.src, manifestsSinceLastCompleteSnapshot...)
-
-		prog.report(true)
-		s.setUploader(nil)
-
-		if err != nil {
-			return errors.Wrap(err, "upload error")
-		}
-
-		result.Manifest = *manifest
-
-		ignoreIdenticalSnapshot := policyTree.EffectivePolicy().RetentionPolicy.IgnoreIdenticalSnapshots.OrDefault(false)
-		if ignoreIdenticalSnapshot && len(manifestsSinceLastCompleteSnapshot) > 0 {
-			if manifestsSinceLastCompleteSnapshot[0].RootObjectID() == manifest.RootObjectID() {
-				userLog(ctx).Debug("Not saving snapshot because no files have been changed since previous snapshot")
-				return nil
-			}
-		}
-
-		// through a repository server, only a flush reports what was stored; a
-		// direct repository has counted it already and is not flushed, keeping
-		// one index blob per snapshot
-		if err := repo.FlushForNewData(ctx, w); err != nil {
-			return errors.Wrap(err, "unable to flush snapshot contents")
-		}
-
-		newBytes, storedBytes := repo.NewDataOf(w).Since(newDataBefore)
-		manifest.NewDataBytes = &newBytes
-		manifest.UploadedBytes = storedBytes
-		result.Manifest.NewDataBytes = manifest.NewDataBytes
-		result.Manifest.UploadedBytes = manifest.UploadedBytes
-
-		snapshotID, err := snapshot.SaveSnapshot(ctx, w, manifest)
-		if err != nil {
-			return errors.Wrap(err, "unable to save snapshot")
-		}
-
-		if _, err := policy.ApplyRetentionPolicy(ctx, w, s.src, true); err != nil {
-			return errors.Wrap(err, "unable to apply retention policy")
-		}
-
-		userLog(ctx).Debugf("created snapshot %v", snapshotID)
-
-		return nil
+		return s.uploadInSession(ctx, ctrl, w, localEntry, manifestsSinceLastCompleteSnapshot, result, recordStart,
+			func(f func(int64)) { onUpload = f })
 	})
+}
+
+// uploadInSession snapshots the source in the write session w, saving the
+// run's record, which says the run started at recordStart. setOnUpload
+// receives what to call with the bytes the session uploads.
+func (s *sourceManager) uploadInSession(
+	ctx context.Context,
+	ctrl uitask.Controller,
+	w repo.RepositoryWriter,
+	localEntry fs.Entry,
+	manifestsSinceLastCompleteSnapshot []*snapshot.Manifest,
+	result *notifydata.ManifestWithError,
+	recordStart time.Time,
+	setOnUpload func(func(int64)),
+) (err error) {
+	userLog(ctx).Debugf("uploading %v", s.src)
+
+	var (
+		uploaded *snapshot.Manifest
+		savedID  manifest.ID
+	)
+
+	runRecord := snapshotrun.Start(ctx, w, s.src, s.progress.Snapshot, userLog(ctx).Debugf)
+
+	defer func() {
+		runRecord.Finish(ctx, snapshotrun.NewResult(recordStart, clock.Now(), uploaded, savedID, err))
+	}()
+
+	u := upload.NewUploader(w)
+
+	ctrl.OnCancel(u.Cancel)
+
+	policyTree, err := policy.TreeForSource(ctx, w, s.src)
+	if err != nil {
+		return errors.Wrap(err, "unable to create policy getter")
+	}
+
+	// set up progress that will keep counters and report to the uitask.
+	prog := &uitaskProgress{
+		p:    s.progress,
+		ctrl: ctrl,
+	}
+	u.Progress = prog
+	setOnUpload(func(numBytes int64) {
+		u.Progress.UploadedBytes(numBytes)
+	})
+
+	userLog(ctx).Debugf("starting upload of %v", s.src)
+	s.setUploader(u)
+
+	newDataBefore := repo.NewDataOf(w)
+
+	man, err := u.Upload(ctx, localEntry, policyTree, s.src, manifestsSinceLastCompleteSnapshot...)
+	uploaded = man
+
+	prog.report(true)
+	s.setUploader(nil)
+
+	if err != nil {
+		return errors.Wrap(err, "upload error")
+	}
+
+	result.Manifest = *man
+
+	ignoreIdenticalSnapshot := policyTree.EffectivePolicy().RetentionPolicy.IgnoreIdenticalSnapshots.OrDefault(false)
+	if ignoreIdenticalSnapshot && len(manifestsSinceLastCompleteSnapshot) > 0 {
+		if manifestsSinceLastCompleteSnapshot[0].RootObjectID() == man.RootObjectID() {
+			userLog(ctx).Debug("Not saving snapshot because no files have been changed since previous snapshot")
+			return nil
+		}
+	}
+
+	// through a repository server, only a flush reports what was stored; a
+	// direct repository has counted it already and is not flushed, keeping
+	// one index blob per snapshot
+	if err := repo.FlushForNewData(ctx, w); err != nil {
+		return errors.Wrap(err, "unable to flush snapshot contents")
+	}
+
+	newBytes, storedBytes := repo.NewDataOf(w).Since(newDataBefore)
+	man.NewDataBytes = &newBytes
+	man.UploadedBytes = storedBytes
+	result.Manifest.NewDataBytes = man.NewDataBytes
+	result.Manifest.UploadedBytes = man.UploadedBytes
+
+	snapshotID, err := snapshot.SaveSnapshot(ctx, w, man)
+	if err != nil {
+		return errors.Wrap(err, "unable to save snapshot")
+	}
+
+	savedID = snapshotID
+
+	if _, err := policy.ApplyRetentionPolicy(ctx, w, s.src, true); err != nil {
+		return errors.Wrap(err, "unable to apply retention policy")
+	}
+
+	userLog(ctx).Debugf("created snapshot %v", snapshotID)
+
+	return nil
+}
+
+// recordFailedRunTimeout bounds saving the record of a run that failed
+// before its write session.
+const recordFailedRunTimeout = time.Minute
+
+// recordFailedRun saves the record of a run that failed with runErr before
+// its write session, such as for a folder that no longer exists.
+func (s *sourceManager) recordFailedRun(ctx context.Context, start time.Time, runErr error) {
+	// the record must not hold up the task when the repository does not
+	// respond, as when it is unreachable
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordFailedRunTimeout)
+	defer cancel()
+
+	if err := repo.WriteSession(ctx, s.rep, repo.WriteSessionOptions{Purpose: "Source Manager Run Record"}, func(ctx context.Context, w repo.RepositoryWriter) error {
+		return snapshotrun.Save(ctx, w, snapshotrun.NewEnded(s.src, clock.Now(), snapshotrun.NewResult(start, clock.Now(), nil, "", runErr)))
+	}); err != nil {
+		userLog(ctx).Debugf("unable to save the snapshot run record of %v: %v", s.src, err)
+	}
 }
 
 // +checklocksread:s.sourceMutex
