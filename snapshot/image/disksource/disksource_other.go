@@ -14,6 +14,11 @@ func PrepareStateDir(string) error {
 	return ErrNotSupported
 }
 
+// KeepAwake does nothing on this platform.
+func KeepAwake() func() error {
+	return func() error { return nil }
+}
+
 // Acquire is not supported on this platform.
 func Acquire(string, func(string, ...any)) (*Guard, error) {
 	return nil, ErrNotSupported

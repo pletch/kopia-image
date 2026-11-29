@@ -97,7 +97,7 @@ func Acquire(statePath string, logf func(string, ...any)) (*Guard, error) {
 		}
 	}
 
-	g.closers = append(g.closers, keepAwake())
+	g.closers = append(g.closers, KeepAwake())
 
 	return g, nil
 }
@@ -153,10 +153,12 @@ func findShadowCopy(id string) (*vss.ShadowCopy, error) {
 	return nil, nil //nolint:nilnil
 }
 
-// keepAwake prevents idle sleep until the returned function is called. The
-// execution state belongs to a thread, so it is set and cleared on a goroutine
-// locked to its OS thread. It is best effort.
-func keepAwake() func() error {
+// KeepAwake prevents idle sleep until the returned function is called; a
+// closed laptop lid or a chosen Sleep still suspends the computer. The
+// execution state belongs to a thread, so it is set and cleared on a
+// goroutine locked to its OS thread, and calls may overlap. It is best
+// effort.
+func KeepAwake() func() error {
 	stop := make(chan struct{})
 	done := make(chan struct{})
 

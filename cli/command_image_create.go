@@ -145,6 +145,11 @@ func (c *commandImageCreate) runWithWriter(ctx context.Context) (err error) {
 	c.runStart = clock.Now()
 	c.doneDisks = map[uint32]bool{}
 
+	// the computer stays awake for the whole run, also while it waits to
+	// try again after losing the connection to the repository, or for
+	// another run to end; the lock of each attempt only covers imaging
+	defer disksource.KeepAwake()() //nolint:errcheck
+
 	// the run's record in the repository carries the end of its log
 	c.logTail = &imageLogTail{}
 	ctx = logging.WithAdditionalLogger(ctx, c.logTail.loggerFactory)
