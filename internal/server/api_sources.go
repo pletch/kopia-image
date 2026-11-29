@@ -17,20 +17,31 @@ import (
 )
 
 func handleSourcesList(_ context.Context, rc requestContext) (any, *apiError) {
+	co := rc.rep.ClientOptions()
+
+	// A direct connection reads every user's sources. Through a repository
+	// server, a client lists the sources its access rules let it read,
+	// which can be other users' too: the web UI then offers to show them.
 	_, multiUser := rc.rep.(repo.DirectRepository)
 
 	resp := &serverapi.SourcesResponse{
 		Sources:       []*serverapi.SourceStatus{},
-		LocalHost:     rc.rep.ClientOptions().Hostname,
-		LocalUsername: rc.rep.ClientOptions().Username,
-		MultiUser:     multiUser,
+		LocalHost:     co.Hostname,
+		LocalUsername: co.Username,
 	}
 
 	for src, v := range rc.srv.snapshotAllSourceManagers() {
 		if sourceMatchesURLFilter(src, rc.req.URL.Query()) {
 			resp.Sources = append(resp.Sources, v.Status())
+
+			// disk images have a page of their own
+			if (src.Host != co.Hostname || src.UserName != co.Username) && !image.IsSourcePath(src.Path) {
+				multiUser = true
+			}
 		}
 	}
+
+	resp.MultiUser = multiUser
 
 	sort.Slice(resp.Sources, func(i, j int) bool {
 		return resp.Sources[i].Source.String() < resp.Sources[j].Source.String()
