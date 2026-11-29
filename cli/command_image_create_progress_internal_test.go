@@ -44,8 +44,17 @@ func TestImageRunMonitor(t *testing.T) {
 	require.Eventually(t, m.stopped, 10*time.Second, 50*time.Millisecond)
 	require.Eventually(t, func() bool { return runCtx.Err() != nil }, 10*time.Second, 50*time.Millisecond)
 
-	p, err := disksource.ReadRunProgress(disksource.ProgressPathIn(dir))
-	require.NoError(t, err)
+	// the monitor replaces the file every ProgressInterval, which on Windows
+	// can fail a read that meets the rename
+	var p *disksource.RunProgress
+
+	require.Eventually(t, func() bool {
+		var err error
+
+		p, err = disksource.ReadRunProgress(disksource.ProgressPathIn(dir))
+
+		return err == nil
+	}, 10*time.Second, 50*time.Millisecond)
 	require.True(t, p.Stopping || m.stopped())
 
 	m.close(ctx)
