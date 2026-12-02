@@ -138,3 +138,42 @@ func TestServerMaintenanceReadOnlyRepoConnection(t *testing.T) {
 
 	require.Nil(t, mm, "maintenance task should not be created on read-only repo")
 }
+
+// A failed run must not make a disabled maintenance schedule look overdue,
+// otherwise the scheduler triggers maintenance in a tight loop.
+func TestServerMaintenanceDisabledAfterFailure(t *testing.T) {
+	ctx, env := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
+
+	require.NoError(t, repo.DirectWriteSession(ctx, env.RepositoryWriter, repo.WriteSessionOptions{}, func(ctx context.Context, dw repo.DirectRepositoryWriter) error {
+		return maintenance.SetParams(ctx, dw, &maintenance.Params{
+			Owner: env.Repository.ClientOptions().UsernameAtHost(),
+		})
+	}))
+
+	ts := &testServer{log: t.Logf, err: errors.New("some error")}
+
+	const minInterval = 50 * time.Millisecond
+
+	mm := maybeStartMaintenanceManager(ctx, env.RepositoryWriter, ts, minInterval)
+	require.NotNil(t, mm)
+
+	defer mm.stop(ctx)
+
+	require.True(t, mm.nextMaintenanceTime().IsZero(), "no maintenance should be scheduled when both cycles are disabled")
+
+	mm.trigger()
+
+	require.Eventually(t, func() bool {
+		mm.mu.Lock()
+		defer mm.mu.Unlock()
+
+		return ts.runCounter.Load() == 1 && ts.refreshSchedulerCount.Load() == 1 && !mm.nextMaintenanceNoEarlierThan.IsZero()
+	}, 3*time.Second, 10*time.Millisecond)
+
+	// wait until the failure backoff is in the past, then refresh again.
+	time.Sleep(2 * minInterval)
+
+	mm.refresh(ctx, false)
+
+	require.True(t, mm.nextMaintenanceTime().IsZero(), "a past failure backoff must not schedule disabled maintenance")
+}

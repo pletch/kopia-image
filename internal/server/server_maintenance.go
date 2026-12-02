@@ -90,7 +90,9 @@ func (s *srvMaintenance) refresh(ctx context.Context, notify bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if nmt.Before(s.nextMaintenanceNoEarlierThan) {
+	// a zero time means no maintenance is scheduled (cycles disabled or another owner);
+	// keep it zero so a past failure's backoff does not turn it into an overdue run.
+	if !nmt.IsZero() && nmt.Before(s.nextMaintenanceNoEarlierThan) {
 		nmt = s.nextMaintenanceNoEarlierThan
 	}
 
