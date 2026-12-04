@@ -297,6 +297,17 @@ func TestImagesStatus(t *testing.T) {
 	require.True(t, start.Equal(st.RecoveryMedia.BuiltAt))
 	require.Empty(t, st.RecoveryMedia.BuiltOn)
 
+	// media built after the run replaces what the run found
+	require.NoError(t, recoverymedia.WriteRecord(filepath.Join(host.dir, recoverymedia.RecordFileName), &recoverymedia.Record{
+		BuiltAt: start.Add(2 * time.Hour), KopiaVersion: "v2", Target: "usb",
+	}))
+
+	st, err = serverapi.ImageStatus(ctx, cli)
+	require.NoError(t, err)
+	require.NotNil(t, st.LastRun)
+	require.Empty(t, st.LastRun.RecoveryMedia)
+	require.Equal(t, "v2", st.RecoveryMedia.KopiaVersion)
+
 	// media built on another computer and registered for this one
 	require.NoError(t, recoverymedia.WriteRecord(filepath.Join(host.dir, recoverymedia.RecordFileName), &recoverymedia.Record{
 		BuiltAt: start, KopiaVersion: "v1", Target: `E:\`, BuiltOn: "DESKTOP",

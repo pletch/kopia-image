@@ -326,6 +326,11 @@ func readImageState(rc requestContext, stateDir string, resp *serverapi.ImageSta
 		resp.LastRun = nil
 	}
 
+	// the last run checked the media it found; media built since replaces it
+	if r := resp.LastRun; r != nil && resp.RecoveryMedia != nil && resp.RecoveryMedia.BuiltAt.After(r.EndTime) {
+		r.RecoveryMedia = nil
+	}
+
 	// images are created by another process: once a run ends, read the
 	// repository again, so that the images, the drivers they store and
 	// their sizes show without waiting for the next periodic refresh

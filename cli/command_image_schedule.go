@@ -823,6 +823,11 @@ func (c *commandImageScheduleShow) run(ctx context.Context) error {
 			units.BytesString(img.BytesRead), optionalBytes(img.NewDataBytes, "?"), optionalBytes(img.UploadedBytes, "?"))
 	}
 
+	// the run checked the media it found; media built since replaces it
+	if r, rerr := recoverymedia.ReadRecord(filepath.Join(c.loc.stateDir(), recoverymedia.RecordFileName)); rerr == nil && r.BuiltAt.After(st.EndTime) {
+		st.RecoveryMedia = nil
+	}
+
 	if len(st.RecoveryMedia) > 0 {
 		c.out.printStdout("Build new recovery media with 'kopia image recovery-media create':\n")
 
