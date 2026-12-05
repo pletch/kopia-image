@@ -135,13 +135,15 @@ In upstream Kopia, a client connected to a repository server reads what it needs
 
 A client of an older server, such as upstream Kopia, works these out itself, as before. Upgrade the server and the clients together.
 
+The server reads images that any client may have written, so it treats them as untrusted. Sizes read from an image's file system are checked before they are used. A comparison, or other work on an image, that fails anyway fails only that request, and the server keeps running.
+
 #### Snapshots served over WebDAV (`--webdav-mounts`)
 
 In upstream Kopia, "Mount as Local Filesystem" in the web UI mounts the snapshot on the server's own machine, which is no use when you browse the UI from another computer. With `--webdav-mounts`, the server instead shares snapshots as read-only WebDAV on its own HTTPS port, protected by the web UI login:
 
 * `https://<server>:51515/webdav/all/` is every snapshot of every source, arranged as `user@host/<path>/<snapshot time>/`. Map it once as a drive, or put it in fstab.
 * `https://<server>:51515/webdav/<snapshot root ID>/` is a single snapshot. The web UI's mount button now shows this URL, ready to copy, and nothing is mounted on the server.
-* Opening any `/webdav/` folder in a browser lists its contents and offers commands and downloadable scripts that mount that folder: a `.cmd` that maps it to a free drive letter on Windows, and a `.sh` that mounts it with GVfs on Linux.
+* Opening any `/webdav/` folder in a browser lists its contents and offers commands and downloadable scripts that mount that folder: a `.cmd` that maps it to a free drive letter on Windows, and a `.sh` that mounts it with GVfs on Linux. A file opened there downloads rather than opening in the browser, so an HTML file in a snapshot can't run script with your web UI login.
 
 Mounting by hand:
 
@@ -201,7 +203,7 @@ These fixes go beyond upstream Kopia. Each came out of a review of the code path
 
 * **Crash-safe copies.** Blobs are copied in dependency order: data packs first, then indexes, then the repository's configuration, with the format blob (`kopia.repository`) last. An interrupted or failed sync therefore never leaves a copy that connects but can't restore, which upstream could do when indexes landed before the packs they point at.
 * **Deletes happen last.** With `--delete`, nothing is deleted until every copy has succeeded, and indexes go before the packs they reference. Upstream could delete old blobs while their replacements were still uploading. `--delete` is refused unless the destination already holds a copy of this repository, so it can't wipe an unrelated bucket.
-* **Safe while the source is in use.** Indexes are listed before packs, so a snapshot or maintenance running during the sync can't leave an index pointing at a pack that wasn't copied. If blobs disappear mid-copy, the sync fails without deleting anything and asks to be run again, instead of reporting success.
+* **Safe while the source is in use.** Indexes are listed before packs, so a snapshot or maintenance running during the sync can't leave an index pointing at a pack that wasn't copied. If blobs disappear mid-copy, the sync fails without deleting anything and asks to be run again, instead of reporting success. On a first sync it also leaves out the format blob, so the incomplete copy doesn't look like a repository.
 * **Smaller fixes.** `--dry-run` no longer writes to the destination. Configuration blobs are compared by content, not by timestamps from two different clocks. Object-lock retention carries over to destinations that support it, and destinations that don't get a warning. `--max-upload-speed` is honored.
 * **Faster.**
   * The source and destination are listed at the same time, each split into prefixes listed in parallel.
