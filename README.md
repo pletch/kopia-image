@@ -66,8 +66,8 @@ Upstream Kopia backs up files and folders only. This fork can also take block-le
 
   This reads only file system metadata: about 7 seconds for a 1 TB system volume with 2.3 million files.
 * **Scheduled images and checks:** Task Scheduler tasks that run as SYSTEM, each disk at its own time. They wake the computer, keep it awake while running and retry on failure. A run whose connection to the repository breaks, for example when a laptop switches networks, images again after 30 seconds, 2 and 5 minutes without uploading again what it saved. The tasks also clean up shadow copies left over after a crash or power loss, and record each run's result for monitoring. A run can be paused, resumed or stopped, and shows its progress. Every user can read the tasks' status, so the app shows the next and last run without running as administrator.
-* **Measure what an image adds.** `kopia image compare <old> <new>` compares two images of a disk chunk by chunk: how many chunks are new, how much data really changed, how much smaller chunks would have made the image, and which folders caused it.
-* **A Disk Images page** in the app and the web UI: the images of each disk with a partition map, Mount & Browse, a Files tab, the schedule with its tasks and progress, Settings for each disk (when it is imaged and how many of its images are kept, over the repository defaults), the recovery media's status and the drivers stored with the images. It shows how much the images of each disk take in the repository, each chunk counted once, and the Unique Data of each image, which deleting it would free. Recovery media can be built from the page, also as an ISO file and with the drivers of every computer. Actions that need administrator rights ask through UAC.
+* **Measure what an image adds.** `kopia image compare <old> <new>` compares two images of a disk chunk by chunk: how many chunks are new, how much data really changed, how much smaller chunks would have made the image, and which folders caused it. The Disk Images page does the same with its Compare button.
+* **A Disk Images page** in the app and the web UI: the images of each disk with a partition map, Mount & Browse, a Files tab, the schedule with its tasks and progress, Settings for each disk (when it is imaged and how many of its images are kept, over the repository defaults), the recovery media's status and the drivers stored with the images. A Computers tab shows every computer that creates images: when each of its disks was last imaged and is next due, which images are overdue, and its last run with the log; a banner names other computers whose run failed or whose image is overdue. It shows how much the images of each disk take in the repository, each chunk counted once, and the Unique Data of each image, which deleting it would free. Recovery media can be built from the page, also as an ISO file and with the drivers of every computer. Actions that need administrator rights ask through UAC.
 
   ![The Disk Images page: a partition map of the selected image, and the images of the disk with how much each read, added and uploaded, and the Unique Data that deleting it would free](.github/readme/disk-images.png)
 
@@ -123,6 +123,17 @@ This fork carries the following open pull requests from [kopia/kopia](https://gi
 These are for running `kopia server start` as a shared repository server, for example on a home server that other machines back up to.
 
 On Linux the server runs at background priority by default (nice 10 and the lowest normal disk priority), so it yields to other services and still runs at full speed on an idle machine; a lower priority set by systemd's `Nice=` or `IOSchedulingClass=` is kept, and `--no-background` turns it off. It handles at least 72 requests at once by default (`--max-concurrency`), so that disk images uploading many chunks in parallel don't wait on a small server; one client may use at most 7/8 of them, so the others always get a share.
+
+#### The server works things out once for all clients
+
+In upstream Kopia, a client connected to a repository server reads what it needs from the repository itself and works it out on its own, so every client repeats the same work, and the server's storage is read each time. For disk images, the server now does this work once and answers every client the same way:
+
+* **The image list.** The size, unique data and disk layout of each image are worked out right after the image is saved, while the storage is awake anyway, and kept in the server's cache folder across restarts. Opening the Disk Images page, the Drivers tab or the File Snapshots pages no longer reads the repository's storage, so disks set to spin down stay asleep.
+* **The Computers summary.** Each computer records its image schedule in the repository, and the server combines the schedules, the runs and the images into one summary, with the overdue images.
+* **Image comparisons.** The server compares images next to the storage, one at a time, and keeps the newest 50, so the same comparison asked again, by anyone, is answered at once.
+* **Maintenance owner warning.** A repository created on one computer and then served by a repository server stays owned by that computer for maintenance. The server logs a warning when another computer owns maintenance, with the command that makes the server the owner.
+
+A client of an older server, such as upstream Kopia, works these out itself, as before. Upgrade the server and the clients together.
 
 #### Snapshots served over WebDAV (`--webdav-mounts`)
 
