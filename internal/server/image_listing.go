@@ -9,7 +9,6 @@ import (
 	"github.com/pkg/errors"
 
 	"github.com/kopia/kopia/internal/auth"
-	"github.com/kopia/kopia/internal/grpcapi"
 	"github.com/kopia/kopia/repo"
 	"github.com/kopia/kopia/repo/manifest"
 	"github.com/kopia/kopia/snapshot"
@@ -182,35 +181,24 @@ func listImages(ctx context.Context, srv serverInterface, rep repo.Repository, m
 	return buildImageListing(ctx, srv, rep, mans, all)
 }
 
-// handleGetImageListingRequest sends a client the listing of the images it
-// asks for, of those it may read, with the space of their sources.
-func (s *Server) handleGetImageListingRequest(ctx context.Context, authz auth.AuthorizationInfo, req *grpcapi.GetImageListingRequest) *grpcapi.SessionResponse {
-	ctx, span := tracer.Start(ctx, "GRPCSession.GetImageListing")
-	defer span.End()
-
-	// the listing is read from the contents of the images
-	if authz.ContentAccessLevel() < auth.AccessLevelRead {
-		return accessDeniedResponse()
-	}
-
-	s.serverMutex.RLock()
-	rep := s.rep
-	s.serverMutex.RUnlock()
-
+// ImageListing implements reposerver.ImageLister: the listing of the images
+// with the given IDs that authz may read, with the space of their sources.
+func (s *Server) ImageListing(ctx context.Context, authz auth.AuthorizationInfo, ids []manifest.ID) ([]byte, error) {
+	rep := s.Repository()
 	if rep == nil {
-		return errorResponse(errors.New("not connected to a repository"))
+		return nil, errors.New("not connected to a repository")
 	}
 
 	readable, err := image.ListSnapshotsWhere(ctx, rep, func(labels map[string]string) bool {
 		return authz.ManifestAccessLevel(labels) >= auth.AccessLevelRead
 	})
 	if err != nil {
-		return errorResponse(err)
+		return nil, err //nolint:wrapcheck
 	}
 
-	asked := map[manifest.ID]bool{}
-	for _, id := range req.GetManifestIds() {
-		asked[manifest.ID(id)] = true
+	asked := make(map[manifest.ID]bool, len(ids))
+	for _, id := range ids {
+		asked[id] = true
 	}
 
 	var describe []*snapshot.Manifest
@@ -222,15 +210,15 @@ func (s *Server) handleGetImageListingRequest(ctx context.Context, authz auth.Au
 	}
 
 	b, err := json.Marshal(buildImageListing(ctx, s, rep, describe, readable))
-	if err != nil {
-		return errorResponse(errors.Wrap(err, "unable to encode the image listing"))
-	}
 
-	return &grpcapi.SessionResponse{
-		Response: &grpcapi.SessionResponse_GetImageListing{
-			GetImageListing: &grpcapi.GetImageListingResponse{Listing: b},
-		},
-	}
+	return b, errors.Wrap(err, "unable to encode the image listing")
+}
+
+// SessionFlushed implements reposerver.FlushObserver: a client that wrote an
+// image flushes it, and its listing is worked out while the storage is
+// awake, before a client lists it.
+func (s *Server) SessionFlushed() {
+	s.precomputeImageListing()
 }
 
 // precomputeImageListing works out in the background the listing of the

@@ -1,4 +1,4 @@
-package server
+package reposerver
 
 import (
 	"context"
@@ -58,7 +58,7 @@ func (s *Server) newSessionAuth(ctx context.Context, rep repo.Repository, userna
 		interval: interval,
 	}
 
-	a.credentialVersion, a.versioned = auth.CredentialVersion(ctx, s.authenticator, rep, username)
+	a.credentialVersion, a.versioned = auth.CredentialVersion(ctx, s.provider.Authenticator(), rep, username)
 
 	if !a.versioned {
 		// nothing but the password itself can be checked again
@@ -77,7 +77,7 @@ func (s *Server) newSessionAuth(ctx context.Context, rep repo.Repository, userna
 
 // authorize returns what the access rules allow a user, or no access.
 func (s *Server) authorize(ctx context.Context, rep repo.Repository, username string) auth.AuthorizationInfo {
-	if authz := s.authorizer.Authorize(ctx, rep, username); authz != nil {
+	if authz := s.provider.Authorizer().Authorize(ctx, rep, username); authz != nil {
 		return authz
 	}
 
@@ -111,10 +111,10 @@ func (a *sessionAuth) current(ctx context.Context) (auth.AuthorizationInfo, erro
 // in with.
 func (a *sessionAuth) userStillValid(ctx context.Context) bool {
 	if a.versioned {
-		v, _ := auth.CredentialVersion(ctx, a.srv.authenticator, a.rep, a.username)
+		v, _ := auth.CredentialVersion(ctx, a.srv.provider.Authenticator(), a.rep, a.username)
 
 		return v != "" && v == a.credentialVersion
 	}
 
-	return a.srv.authenticator.IsValid(ctx, a.rep, a.username, a.password)
+	return a.srv.provider.Authenticator().IsValid(ctx, a.rep, a.username, a.password)
 }

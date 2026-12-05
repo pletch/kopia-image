@@ -1,4 +1,5 @@
-package server
+// Package reposerver implements the gRPC repository server.
+package reposerver
 
 import (
 	"context"
@@ -27,18 +28,66 @@ import (
 	"github.com/kopia/kopia/internal/grpcapi"
 	"github.com/kopia/kopia/notification"
 	"github.com/kopia/kopia/notification/notifydata"
+	"github.com/kopia/kopia/notification/notifytemplate"
 	"github.com/kopia/kopia/repo"
 	"github.com/kopia/kopia/repo/blob"
 	"github.com/kopia/kopia/repo/compression"
 	"github.com/kopia/kopia/repo/content"
+	"github.com/kopia/kopia/repo/logging"
 	"github.com/kopia/kopia/repo/manifest"
 	"github.com/kopia/kopia/repo/object"
 	"github.com/kopia/kopia/snapshot"
 	"github.com/kopia/kopia/snapshot/policy"
 )
 
-type grpcServerState struct {
+var userLog = logging.Module("kopia/reposerver")
+
+// Provider is the small surface the gRPC server needs from its host.
+type Provider interface {
+	Repository() repo.Repository // may return nil when disconnected
+	Authenticator() auth.Authenticator
+	Authorizer() auth.Authorizer
+	NotificationTemplateOptions() notifytemplate.Options
+}
+
+// ImageLister is implemented by a Provider that works out what listing disk
+// images shows beyond their manifests, once for all clients
+// (GetImageListingRequest). The server tells clients it answers such
+// requests only when its Provider implements it.
+type ImageLister interface {
+	// ImageListing returns the listing of the images with the given IDs that
+	// authz may read, JSON-encoded.
+	ImageListing(ctx context.Context, authz auth.AuthorizationInfo, ids []manifest.ID) ([]byte, error)
+}
+
+// FlushObserver is implemented by a Provider that is told when a client's
+// writes were flushed, for example to work out what changed while the
+// storage is awake.
+type FlushObserver interface {
+	SessionFlushed()
+}
+
+// Options encompasses the gRPC server options.
+type Options struct {
+	// MaxConcurrency is how many requests are handled at once across all
+	// sessions; 0 picks a default.
+	MaxConcurrency int
+
+	GRPCKeepaliveMinTime time.Duration
+	GRPCKeepaliveTime    time.Duration
+	GRPCKeepaliveTimeout time.Duration
+
+	// SessionAuthRecheckInterval is how often a client's open session checks
+	// its user and access again; 0 means defaultSessionAuthRecheckInterval.
+	SessionAuthRecheckInterval time.Duration
+}
+
+// Server implements the gRPC repository service.
+type Server struct {
 	grpcapi.UnimplementedKopiaRepositoryServer
+
+	provider Provider
+	options  Options
 
 	// sem limits requests handled at once across all sessions, and
 	// perSessionLimit how many of them one session may hold.
@@ -48,6 +97,34 @@ type grpcServerState struct {
 	// GRPC server instance for graceful shutdown
 	grpcServer *grpc.Server
 	grpcMutex  sync.RWMutex
+}
+
+// minDefaultConcurrency is the fewest requests the server handles at once by
+// default. Requests mostly wait for storage, not for a processor: an image
+// restore fetches 64 chunks of 1 MiB at once, and on a server with few cores
+// twice their number would make it wait for the server instead.
+//
+// It is a little above 64 so that one such client still gets all 64 within
+// the per-session share below.
+const minDefaultConcurrency = 72
+
+// sessionShareOfConcurrency is the fraction of the server's request slots one
+// session may hold: the rest stays available to other clients.
+const sessionShareOfConcurrency = 7.0 / 8
+
+// New creates a new gRPC repository server.
+func New(p Provider, opt Options) *Server {
+	maxConcurrency := opt.MaxConcurrency
+	if maxConcurrency == 0 {
+		maxConcurrency = max(2*runtime.NumCPU(), minDefaultConcurrency) //nolint:mnd
+	}
+
+	return &Server{
+		provider:        p,
+		options:         opt,
+		sem:             semaphore.NewWeighted(int64(maxConcurrency)),
+		perSessionLimit: max(1, int64(float64(maxConcurrency)*sessionShareOfConcurrency)),
+	}
 }
 
 // sessionSender serializes sends on one session's stream.
@@ -88,7 +165,7 @@ func (s *Server) authenticateGRPCSession(ctx context.Context, rep repo.Repositor
 		username := u[0] + "@" + h[0]
 		password := p[0]
 
-		if s.authenticator.IsValid(ctx, rep, username, password) {
+		if s.provider.Authenticator().IsValid(ctx, rep, username, password) {
 			return username, password, nil
 		}
 
@@ -102,10 +179,7 @@ func (s *Server) authenticateGRPCSession(ctx context.Context, rep repo.Repositor
 func (s *Server) Session(srv grpcapi.KopiaRepository_SessionServer) error {
 	ctx := srv.Context()
 
-	s.serverMutex.RLock()
-	dr, ok := s.rep.(repo.DirectRepository)
-	s.serverMutex.RUnlock()
-
+	dr, ok := s.provider.Repository().(repo.DirectRepository)
 	if !ok {
 		return status.Errorf(codes.Unavailable, "not connected to a direct repository")
 	}
@@ -233,9 +307,9 @@ func (s *Server) handleSessionRequest(ctx context.Context, dw repo.DirectReposit
 	case *grpcapi.SessionRequest_Flush:
 		respond(handleFlushRequest(ctx, dw, authz, inner.Flush))
 
-		// a client that wrote an image flushes it: it is described while the
-		// storage is awake, before a client lists it
-		s.precomputeImageListing() //nolint:contextcheck // the listing is worked out in the background, beyond the session
+		if fo, ok := s.provider.(FlushObserver); ok {
+			fo.SessionFlushed()
+		}
 
 	case *grpcapi.SessionRequest_GetManifest:
 		respond(handleGetManifestRequest(ctx, dw, authz, inner.GetManifest))
@@ -585,7 +659,7 @@ func (s *Server) handleSendNotificationRequest(ctx context.Context, rep repo.Rep
 		req.GetTemplateName(),
 		eventArgs,
 		notification.Severity(req.GetSeverity()),
-		s.options.NotifyTemplateOptions); err != nil {
+		s.provider.NotificationTemplateOptions()); err != nil {
 		return errorResponse(err)
 	}
 
@@ -617,6 +691,43 @@ func (s *Server) handleGetCapacityRequest(ctx context.Context, dw repo.DirectRep
 					FreeB: capacity.FreeB,
 				},
 			},
+		},
+	}
+}
+
+// answersImageListing reports whether the server answers GetImageListingRequest.
+func (s *Server) answersImageListing() bool {
+	_, ok := s.provider.(ImageLister)
+	return ok
+}
+
+func (s *Server) handleGetImageListingRequest(ctx context.Context, authz auth.AuthorizationInfo, req *grpcapi.GetImageListingRequest) *grpcapi.SessionResponse {
+	ctx, span := tracer.Start(ctx, "GRPCSession.GetImageListing")
+	defer span.End()
+
+	il, ok := s.provider.(ImageLister)
+	if !ok {
+		return errorResponse(errors.New("unhandled session request"))
+	}
+
+	// the listing is read from the contents of the images
+	if authz.ContentAccessLevel() < auth.AccessLevelRead {
+		return accessDeniedResponse()
+	}
+
+	ids := make([]manifest.ID, 0, len(req.GetManifestIds()))
+	for _, id := range req.GetManifestIds() {
+		ids = append(ids, manifest.ID(id))
+	}
+
+	b, err := il.ImageListing(ctx, authz, ids)
+	if err != nil {
+		return errorResponse(err)
+	}
+
+	return &grpcapi.SessionResponse{
+		Response: &grpcapi.SessionResponse_GetImageListing{
+			GetImageListing: &grpcapi.GetImageListingResponse{Listing: b},
 		},
 	}
 }
@@ -698,7 +809,7 @@ func (s *Server) handleInitialSessionHandshake(srv grpcapi.KopiaRepository_Sessi
 					HmacSecret:                 dr.ContentReader().ContentFormat().GetHmacSecret(),
 					Splitter:                   dr.ObjectFormat().Splitter,
 					SupportsContentCompression: scc,
-					SupportsImageListing:       true,
+					SupportsImageListing:       s.answersImageListing(),
 				},
 			},
 		},
@@ -714,30 +825,6 @@ func (s *Server) handleInitialSessionHandshake(srv grpcapi.KopiaRepository_Sessi
 // RegisterGRPCHandlers registers server gRPC handler.
 func (s *Server) RegisterGRPCHandlers(r grpc.ServiceRegistrar) {
 	grpcapi.RegisterKopiaRepositoryServer(r, s)
-}
-
-// minDefaultConcurrency is the fewest requests the server handles at once by
-// default. Requests mostly wait for storage, not for a processor: an image
-// restore fetches 64 chunks of 1 MiB at once, and on a server with few cores
-// twice their number would make it wait for the server instead.
-//
-// It is a little above 64 so that one such client still gets all 64 within
-// the per-session share below.
-const minDefaultConcurrency = 72
-
-// sessionShareOfConcurrency is the fraction of the server's request slots one
-// session may hold: the rest stays available to other clients.
-const sessionShareOfConcurrency = 7.0 / 8
-
-func makeGRPCServerState(maxConcurrency int) grpcServerState {
-	if maxConcurrency == 0 {
-		maxConcurrency = max(2*runtime.NumCPU(), minDefaultConcurrency) //nolint:mnd
-	}
-
-	return grpcServerState{
-		sem:             semaphore.NewWeighted(int64(maxConcurrency)),
-		perSessionLimit: max(1, int64(float64(maxConcurrency)*sessionShareOfConcurrency)),
-	}
 }
 
 // GRPCRouterHandler returns HTTP handler that supports GRPC services and
