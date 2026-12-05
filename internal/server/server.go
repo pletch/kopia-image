@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -85,6 +86,14 @@ type Server struct {
 	// refreshMutex serializes Refresh() calls. Request handlers never take it, so a refresh
 	// that is stuck on storage I/O does not block the API.
 	refreshMutex sync.Mutex
+
+	// repClosing is held for reading while a refresh reads the repository
+	// without serverMutex, and for writing while SetRepository closes it:
+	// reading a closed repository may fault, since its index is mapped into
+	// memory. repGeneration changes, under both serverMutex and repClosing,
+	// whenever SetRepository closes a repository.
+	repClosing    sync.RWMutex
+	repGeneration atomic.Uint64
 
 	parallelSnapshotsMutex sync.Mutex
 
@@ -539,6 +548,7 @@ func (s *Server) Refresh() {
 func (s *Server) refresh(ctx context.Context) error {
 	s.serverMutex.RLock()
 	rep := s.rep
+	gen := s.repGeneration.Load()
 	sourceManagersBefore := maps.Clone(s.sourceManagers)
 	s.serverMutex.RUnlock()
 
@@ -551,28 +561,39 @@ func (s *Server) refresh(ctx context.Context) error {
 	s.nextRefreshTime = s.lastRefreshStart.Add(s.options.RefreshInterval)
 	s.nextRefreshTimeLock.Unlock()
 
-	if err := rep.Refresh(ctx); err != nil {
-		return errors.Wrap(err, "unable to refresh repository")
-	}
+	var (
+		sources              map[snapshot.SourceInfo]bool
+		maxParallelSnapshots int
+	)
 
-	// images that other processes wrote are described before a client asks
-	s.precomputeImageListing() //nolint:contextcheck // the listing is worked out in the background
-
-	if s.authenticator != nil {
-		if err := s.authenticator.Refresh(ctx); err != nil {
-			userLog(ctx).Errorf("unable to refresh authenticator: %v", err)
+	open, err := s.whileRepositoryOpen(gen, func() error {
+		if err := rep.Refresh(ctx); err != nil {
+			return errors.Wrap(err, "unable to refresh repository")
 		}
-	}
 
-	if s.authorizer != nil {
-		if err := s.authorizer.Refresh(ctx); err != nil {
-			userLog(ctx).Errorf("unable to refresh authorizer: %v", err)
+		// images that other processes wrote are described before a client asks
+		s.precomputeImageListing() //nolint:contextcheck // the listing is worked out in the background
+
+		if s.authenticator != nil {
+			if err := s.authenticator.Refresh(ctx); err != nil {
+				userLog(ctx).Errorf("unable to refresh authenticator: %v", err)
+			}
 		}
-	}
 
-	sources, maxParallelSnapshots, err := listSources(ctx, rep)
-	if err != nil {
-		return errors.Wrap(err, "unable to sync sources")
+		if s.authorizer != nil {
+			if err := s.authorizer.Refresh(ctx); err != nil {
+				userLog(ctx).Errorf("unable to refresh authorizer: %v", err)
+			}
+		}
+
+		var lerr error
+
+		sources, maxParallelSnapshots, lerr = listSources(ctx, rep)
+
+		return errors.Wrap(lerr, "unable to sync sources")
+	})
+	if err != nil || !open {
+		return err
 	}
 
 	s.serverMutex.Lock()
@@ -592,10 +613,28 @@ func (s *Server) refresh(ctx context.Context) error {
 	s.applySourceManagerChanges(ctx, changes)
 
 	if maint != nil {
-		maint.refresh(ctx, false)
+		_, _ = s.whileRepositoryOpen(gen, func() error {
+			maint.refresh(ctx, false)
+			return nil
+		})
 	}
 
 	return nil
+}
+
+// whileRepositoryOpen runs f, which reads the repository of generation gen
+// without serverMutex, unless SetRepository closed it since; SetRepository
+// waits for f to return before closing it. f must not take serverMutex,
+// which SetRepository holds while it waits. It reports whether f ran.
+func (s *Server) whileRepositoryOpen(gen uint64, f func() error) (bool, error) {
+	s.repClosing.RLock()
+	defer s.repClosing.RUnlock()
+
+	if s.repGeneration.Load() != gen {
+		return false, nil
+	}
+
+	return true, f()
 }
 
 func handleRefresh(ctx context.Context, rc requestContext) (any, *apiError) {
@@ -743,14 +782,20 @@ func (s *Server) SetRepository(ctx context.Context, rep repo.Repository) error {
 		// background work on images reads the repository: it stops first
 		s.imageWork.stop()
 
-		if err := s.rep.Close(ctx); err != nil {
-			return errors.Wrap(err, "unable to close previous repository")
-		}
-
-		// stop maintenance manager
+		// so does maintenance, which may be running
 		if s.maint != nil {
 			s.maint.stop(ctx)
 			s.maint = nil
+		}
+
+		// a refresh that reads the repository ends before it is closed
+		s.repClosing.Lock()
+		s.repGeneration.Add(1)
+		err := s.rep.Close(ctx)
+		s.repClosing.Unlock()
+
+		if err != nil {
+			return errors.Wrap(err, "unable to close previous repository")
 		}
 	}
 

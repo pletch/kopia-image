@@ -696,6 +696,26 @@ func systemRoot() string {
 	return "/"
 }
 
+// diskIsBlank reports whether a disk holds no volume Windows lists and no
+// data at its start or end, where partition tables are. A disk that cannot
+// be read is not blank.
+func diskIsBlank(d *imagerestore.DiskInfo, path string) bool {
+	if len(d.Volumes) > 0 {
+		return false
+	}
+
+	tgt, err := imagerestore.OpenTargetReadOnly(path, d.SectorSize)
+	if err != nil {
+		return false
+	}
+
+	defer tgt.Close() //nolint:errcheck
+
+	hasData, err := imagerestore.HasData(tgt)
+
+	return err == nil && !hasData
+}
+
 // eraseWord is what a person types to erase a disk, after its description:
 // a word rather than the disk's number, which differs from its number in
 // the list and is easily typed twice.
@@ -717,8 +737,11 @@ func (c *commandImageRecover) confirm(t *recoverTarget) error {
 			return errors.New("the answers do not confirm erasing the target")
 		}
 
-		// test media used on a real computer must not erase a disk unasked
-		if !c.answersFromMedia || t.disk == nil || len(t.disk.Volumes) == 0 {
+		// test media used on a real computer must not erase a disk unasked:
+		// a disk is blank when Windows lists no volume on it and its first
+		// and last sectors are zeros, since Windows lists no volume for a
+		// partition it does not know, such as a Linux one
+		if !c.answersFromMedia || t.disk == nil || diskIsBlank(t.disk, t.path) {
 			return nil
 		}
 

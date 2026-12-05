@@ -124,6 +124,43 @@ func (m *grpcConnectionManager) acquireSession(conn grpcConnection) func() {
 	m.sessions[conn]++
 	m.mu.Unlock()
 
+	return m.sessionReleaser(conn)
+}
+
+// acquireCurrentOrDial returns the current connection, dialing one if
+// needed, with a session recorded on it, and the function that releases the
+// session. The session is recorded under the same lock that reads the
+// connection, so that a connection replaced meanwhile by another writer is
+// not closed before the session is recorded on it.
+func (m *grpcConnectionManager) acquireCurrentOrDial(ctx context.Context) (grpcConnection, func(), error) {
+	for {
+		m.mu.Lock()
+
+		conn, _, err := m.dialPrerequisitesLocked()
+		if err == nil && conn != nil {
+			m.sessions[conn]++
+		}
+
+		m.mu.Unlock()
+
+		switch {
+		case err != nil:
+			return nil, nil, err
+		case conn != nil:
+			return conn, m.sessionReleaser(conn), nil
+		}
+
+		// the dialed connection is installed: record the session on it, or on
+		// the one that replaced it
+		if _, err := m.currentOrDial(ctx); err != nil {
+			return nil, nil, err
+		}
+	}
+}
+
+// sessionReleaser returns the function that releases a session recorded on
+// conn.
+func (m *grpcConnectionManager) sessionReleaser(conn grpcConnection) func() {
 	var once sync.Once
 
 	return func() {
@@ -1720,12 +1757,10 @@ func (r *grpcRepositoryClient) getOrEstablishInnerSession(ctx context.Context) (
 }
 
 func (r *grpcRepositoryClient) establishInnerSession(ctx, establishCtx context.Context, compress bool) (*grpcInnerSession, error) {
-	conn, err := r.connManager.currentOrDial(establishCtx)
+	conn, releaseConn, err := r.connManager.acquireCurrentOrDial(establishCtx)
 	if err != nil {
 		return nil, errors.Wrap(err, "unable to (re)create gRPC connection")
 	}
-
-	releaseConn := r.connManager.acquireSession(conn)
 
 	conn.ResetConnectBackoff()
 	conn.Connect()
@@ -1852,7 +1887,9 @@ func waitForGRPCConnectionReadyWithTransientFailureTimeout(ctx context.Context, 
 			//nolint:wrapcheck
 			return ctx.Err()
 		case connectivity.Shutdown:
-			return errors.New("gRPC connection is shut down")
+			// a connection closed under the session counts as lost, so that
+			// the caller connects again
+			return errors.Wrap(errGRPCConnectionClosed, "gRPC connection is shut down")
 		default:
 			return errors.Errorf("unexpected gRPC connection state: %v", state)
 		}

@@ -1309,6 +1309,48 @@ func TestGRPCConnectionManagerReplaceKeepsConnectionUntilLastSessionEnds(t *test
 	require.Equal(t, 1, newConn.closeCalls)
 }
 
+// A session is recorded on the connection as it is handed out, so another
+// writer replacing the connection right after does not close it under the
+// session.
+func TestGRPCConnectionManagerAcquireRecordsSessionBeforeReplace(t *testing.T) {
+	t.Parallel()
+
+	oldConn := &fakeGRPCConn{state: connectivity.Ready}
+	newConn := &fakeGRPCConn{state: connectivity.Ready}
+
+	mgr := newGRPCConnectionManager(oldConn, func(context.Context) (grpcConnection, error) {
+		return newConn, nil
+	})
+
+	got, release, err := mgr.acquireCurrentOrDial(context.Background())
+	require.NoError(t, err)
+	require.Same(t, oldConn, got)
+
+	// another writer replaces it
+	_, err = mgr.replace(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, 0, oldConn.closeCalls, "the session handed out still uses it")
+
+	release()
+	require.Equal(t, 1, oldConn.closeCalls)
+
+	// marked for refresh: the session is recorded on the newly dialed one
+	thirdConn := &fakeGRPCConn{state: connectivity.Ready}
+	mgr.dialer = func(context.Context) (grpcConnection, error) { return thirdConn, nil }
+	mgr.markForRefresh()
+
+	got, release, err = mgr.acquireCurrentOrDial(context.Background())
+	require.NoError(t, err)
+	require.Same(t, thirdConn, got)
+
+	mgr.mu.Lock()
+	require.Equal(t, 1, mgr.sessions[thirdConn])
+	mgr.mu.Unlock()
+
+	release()
+	require.NoError(t, mgr.close())
+}
+
 func TestGRPCConnectionManagerCloseClosesRetiredConnections(t *testing.T) {
 	t.Parallel()
 

@@ -53,13 +53,10 @@ func runElevatedConsole(owner uintptr, exe string, args []string) error {
 		return err //nolint:wrapcheck
 	}
 
-	parts := []string{syscall.EscapeArg(exe)}
-	for _, a := range args {
-		parts = append(parts, syscall.EscapeArg(a))
+	params, err := cmdLineFor(exe, args)
+	if err != nil {
+		return err
 	}
-
-	// cmd /k removes the outermost quotes of the command it is given
-	params := `/k "` + strings.Join(parts, " ") + `"`
 
 	verb, _ := windows.UTF16PtrFromString("runas")
 	file, _ := windows.UTF16PtrFromString(filepath.Join(system32, "cmd.exe"))
