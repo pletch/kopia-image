@@ -53,6 +53,9 @@ message RepositoryParameters {
   bytes hmac_secret = 2;
   string splitter = 3;
   bool supports_content_compression = 4;
+
+  // supports_image_listing is set by a server that answers GetImageListingRequest.
+  bool supports_image_listing = 5;
 }
 
 // InitializeSessionRequest must be sent by the client as the first request in a session.
@@ -185,6 +188,16 @@ message GetCapacityResponse {
   Capacity capacity = 1;
 }
 
+// GetImageListingRequest asks the server for what listing disk images shows
+// beyond their manifests, which the server works out once for all clients.
+message GetImageListingRequest {
+  repeated string manifest_ids = 1; // the images to describe
+}
+
+message GetImageListingResponse {
+  bytes listing = 1; // JSON-encoded
+}
+
 message SessionRequest {
   int64 request_id = 1;
   map<string,string> trace_context = 2;
@@ -206,6 +219,7 @@ message SessionRequest {
     ApplyRetentionPolicyRequest apply_retention_policy = 20;
     SendNotificationRequest send_notification = 21;
     GetCapacityRequest get_capacity = 22;
+    GetImageListingRequest get_image_listing = 23;
   }
 }
 
@@ -229,6 +243,7 @@ message SessionResponse {
     ApplyRetentionPolicyResponse apply_retention_policy = 20;
     SendNotificationResponse send_notification = 21;
     GetCapacityResponse get_capacity = 22;
+    GetImageListingResponse get_image_listing = 23;
   }
 }
 

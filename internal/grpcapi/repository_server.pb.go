@@ -420,8 +420,10 @@ type RepositoryParameters struct {
 	HmacSecret                 []byte                 `protobuf:"bytes,2,opt,name=hmac_secret,json=hmacSecret,proto3" json:"hmac_secret,omitempty"`
 	Splitter                   string                 `protobuf:"bytes,3,opt,name=splitter,proto3" json:"splitter,omitempty"`
 	SupportsContentCompression bool                   `protobuf:"varint,4,opt,name=supports_content_compression,json=supportsContentCompression,proto3" json:"supports_content_compression,omitempty"`
-	unknownFields              protoimpl.UnknownFields
-	sizeCache                  protoimpl.SizeCache
+	// supports_image_listing is set by a server that answers GetImageListingRequest.
+	SupportsImageListing bool `protobuf:"varint,5,opt,name=supports_image_listing,json=supportsImageListing,proto3" json:"supports_image_listing,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *RepositoryParameters) Reset() {
@@ -478,6 +480,13 @@ func (x *RepositoryParameters) GetSplitter() string {
 func (x *RepositoryParameters) GetSupportsContentCompression() bool {
 	if x != nil {
 		return x.SupportsContentCompression
+	}
+	return false
+}
+
+func (x *RepositoryParameters) GetSupportsImageListing() bool {
+	if x != nil {
+		return x.SupportsImageListing
 	}
 	return false
 }
@@ -1699,6 +1708,96 @@ func (x *GetCapacityResponse) GetCapacity() *Capacity {
 	return nil
 }
 
+// GetImageListingRequest asks the server for what listing disk images shows
+// beyond their manifests, which the server works out once for all clients.
+type GetImageListingRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ManifestIds   []string               `protobuf:"bytes,1,rep,name=manifest_ids,json=manifestIds,proto3" json:"manifest_ids,omitempty"` // the images to describe
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetImageListingRequest) Reset() {
+	*x = GetImageListingRequest{}
+	mi := &file_repository_server_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetImageListingRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetImageListingRequest) ProtoMessage() {}
+
+func (x *GetImageListingRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_repository_server_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetImageListingRequest.ProtoReflect.Descriptor instead.
+func (*GetImageListingRequest) Descriptor() ([]byte, []int) {
+	return file_repository_server_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *GetImageListingRequest) GetManifestIds() []string {
+	if x != nil {
+		return x.ManifestIds
+	}
+	return nil
+}
+
+type GetImageListingResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Listing       []byte                 `protobuf:"bytes,1,opt,name=listing,proto3" json:"listing,omitempty"` // JSON-encoded
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetImageListingResponse) Reset() {
+	*x = GetImageListingResponse{}
+	mi := &file_repository_server_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetImageListingResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetImageListingResponse) ProtoMessage() {}
+
+func (x *GetImageListingResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_repository_server_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetImageListingResponse.ProtoReflect.Descriptor instead.
+func (*GetImageListingResponse) Descriptor() ([]byte, []int) {
+	return file_repository_server_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *GetImageListingResponse) GetListing() []byte {
+	if x != nil {
+		return x.Listing
+	}
+	return nil
+}
+
 type SessionRequest struct {
 	state        protoimpl.MessageState `protogen:"open.v1"`
 	RequestId    int64                  `protobuf:"varint,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
@@ -1722,6 +1821,7 @@ type SessionRequest struct {
 	//	*SessionRequest_ApplyRetentionPolicy
 	//	*SessionRequest_SendNotification
 	//	*SessionRequest_GetCapacity
+	//	*SessionRequest_GetImageListing
 	Request       isSessionRequest_Request `protobuf_oneof:"request"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1729,7 +1829,7 @@ type SessionRequest struct {
 
 func (x *SessionRequest) Reset() {
 	*x = SessionRequest{}
-	mi := &file_repository_server_proto_msgTypes[31]
+	mi := &file_repository_server_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1741,7 +1841,7 @@ func (x *SessionRequest) String() string {
 func (*SessionRequest) ProtoMessage() {}
 
 func (x *SessionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_repository_server_proto_msgTypes[31]
+	mi := &file_repository_server_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1754,7 +1854,7 @@ func (x *SessionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionRequest.ProtoReflect.Descriptor instead.
 func (*SessionRequest) Descriptor() ([]byte, []int) {
-	return file_repository_server_proto_rawDescGZIP(), []int{31}
+	return file_repository_server_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *SessionRequest) GetRequestId() int64 {
@@ -1895,6 +1995,15 @@ func (x *SessionRequest) GetGetCapacity() *GetCapacityRequest {
 	return nil
 }
 
+func (x *SessionRequest) GetGetImageListing() *GetImageListingRequest {
+	if x != nil {
+		if x, ok := x.Request.(*SessionRequest_GetImageListing); ok {
+			return x.GetImageListing
+		}
+	}
+	return nil
+}
+
 type isSessionRequest_Request interface {
 	isSessionRequest_Request()
 }
@@ -1951,6 +2060,10 @@ type SessionRequest_GetCapacity struct {
 	GetCapacity *GetCapacityRequest `protobuf:"bytes,22,opt,name=get_capacity,json=getCapacity,proto3,oneof"`
 }
 
+type SessionRequest_GetImageListing struct {
+	GetImageListing *GetImageListingRequest `protobuf:"bytes,23,opt,name=get_image_listing,json=getImageListing,proto3,oneof"`
+}
+
 func (*SessionRequest_InitializeSession) isSessionRequest_Request() {}
 
 func (*SessionRequest_GetContentInfo) isSessionRequest_Request() {}
@@ -1977,6 +2090,8 @@ func (*SessionRequest_SendNotification) isSessionRequest_Request() {}
 
 func (*SessionRequest_GetCapacity) isSessionRequest_Request() {}
 
+func (*SessionRequest_GetImageListing) isSessionRequest_Request() {}
+
 type SessionResponse struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	RequestId int64                  `protobuf:"varint,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"` // corresponds to request ID
@@ -1997,6 +2112,7 @@ type SessionResponse struct {
 	//	*SessionResponse_ApplyRetentionPolicy
 	//	*SessionResponse_SendNotification
 	//	*SessionResponse_GetCapacity
+	//	*SessionResponse_GetImageListing
 	Response      isSessionResponse_Response `protobuf_oneof:"response"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2004,7 +2120,7 @@ type SessionResponse struct {
 
 func (x *SessionResponse) Reset() {
 	*x = SessionResponse{}
-	mi := &file_repository_server_proto_msgTypes[32]
+	mi := &file_repository_server_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2016,7 +2132,7 @@ func (x *SessionResponse) String() string {
 func (*SessionResponse) ProtoMessage() {}
 
 func (x *SessionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_repository_server_proto_msgTypes[32]
+	mi := &file_repository_server_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2029,7 +2145,7 @@ func (x *SessionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionResponse.ProtoReflect.Descriptor instead.
 func (*SessionResponse) Descriptor() ([]byte, []int) {
-	return file_repository_server_proto_rawDescGZIP(), []int{32}
+	return file_repository_server_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *SessionResponse) GetRequestId() int64 {
@@ -2179,6 +2295,15 @@ func (x *SessionResponse) GetGetCapacity() *GetCapacityResponse {
 	return nil
 }
 
+func (x *SessionResponse) GetGetImageListing() *GetImageListingResponse {
+	if x != nil {
+		if x, ok := x.Response.(*SessionResponse_GetImageListing); ok {
+			return x.GetImageListing
+		}
+	}
+	return nil
+}
+
 type isSessionResponse_Response interface {
 	isSessionResponse_Response()
 }
@@ -2239,6 +2364,10 @@ type SessionResponse_GetCapacity struct {
 	GetCapacity *GetCapacityResponse `protobuf:"bytes,22,opt,name=get_capacity,json=getCapacity,proto3,oneof"`
 }
 
+type SessionResponse_GetImageListing struct {
+	GetImageListing *GetImageListingResponse `protobuf:"bytes,23,opt,name=get_image_listing,json=getImageListing,proto3,oneof"`
+}
+
 func (*SessionResponse_Error) isSessionResponse_Response() {}
 
 func (*SessionResponse_InitializeSession) isSessionResponse_Response() {}
@@ -2266,6 +2395,8 @@ func (*SessionResponse_ApplyRetentionPolicy) isSessionResponse_Response() {}
 func (*SessionResponse_SendNotification) isSessionResponse_Response() {}
 
 func (*SessionResponse_GetCapacity) isSessionResponse_Response() {}
+
+func (*SessionResponse_GetImageListing) isSessionResponse_Response() {}
 
 var File_repository_server_proto protoreflect.FileDescriptor
 
@@ -2305,13 +2436,14 @@ const file_repository_server_proto_rawDesc = "" +
 	"\x10OBJECT_NOT_FOUND\x10\x04\x12\x11\n" +
 	"\rACCESS_DENIED\x10\x05\x12\x11\n" +
 	"\rSTREAM_BROKEN\x10\x06\x12\x10\n" +
-	"\fNOT_A_VOLUME\x10\a\"\xba\x01\n" +
+	"\fNOT_A_VOLUME\x10\a\"\xf0\x01\n" +
 	"\x14RepositoryParameters\x12#\n" +
 	"\rhash_function\x18\x01 \x01(\tR\fhashFunction\x12\x1f\n" +
 	"\vhmac_secret\x18\x02 \x01(\fR\n" +
 	"hmacSecret\x12\x1a\n" +
 	"\bsplitter\x18\x03 \x01(\tR\bsplitter\x12@\n" +
-	"\x1csupports_content_compression\x18\x04 \x01(\bR\x1asupportsContentCompression\"Q\n" +
+	"\x1csupports_content_compression\x18\x04 \x01(\bR\x1asupportsContentCompression\x124\n" +
+	"\x16supports_image_listing\x18\x05 \x01(\bR\x14supportsImageListing\"Q\n" +
 	"\x18InitializeSessionRequest\x12\x18\n" +
 	"\apurpose\x18\x01 \x01(\tR\apurpose\x12\x1b\n" +
 	"\tread_only\x18\x02 \x01(\bR\breadOnly\"c\n" +
@@ -2392,7 +2524,12 @@ const file_repository_server_proto_rawDesc = "" +
 	"\x18SendNotificationResponse\"\x14\n" +
 	"\x12GetCapacityRequest\"M\n" +
 	"\x13GetCapacityResponse\x126\n" +
-	"\bcapacity\x18\x01 \x01(\v2\x1a.kopia_repository.CapacityR\bcapacity\"\xf5\t\n" +
+	"\bcapacity\x18\x01 \x01(\v2\x1a.kopia_repository.CapacityR\bcapacity\";\n" +
+	"\x16GetImageListingRequest\x12!\n" +
+	"\fmanifest_ids\x18\x01 \x03(\tR\vmanifestIds\"3\n" +
+	"\x17GetImageListingResponse\x12\x18\n" +
+	"\alisting\x18\x01 \x01(\fR\alisting\"\xcd\n" +
+	"\n" +
 	"\x0eSessionRequest\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\x03R\trequestId\x12W\n" +
@@ -2411,11 +2548,13 @@ const file_repository_server_proto_rawDesc = "" +
 	"\x11prefetch_contents\x18\x13 \x01(\v2).kopia_repository.PrefetchContentsRequestH\x00R\x10prefetchContents\x12e\n" +
 	"\x16apply_retention_policy\x18\x14 \x01(\v2-.kopia_repository.ApplyRetentionPolicyRequestH\x00R\x14applyRetentionPolicy\x12X\n" +
 	"\x11send_notification\x18\x15 \x01(\v2).kopia_repository.SendNotificationRequestH\x00R\x10sendNotification\x12I\n" +
-	"\fget_capacity\x18\x16 \x01(\v2$.kopia_repository.GetCapacityRequestH\x00R\vgetCapacity\x1a?\n" +
+	"\fget_capacity\x18\x16 \x01(\v2$.kopia_repository.GetCapacityRequestH\x00R\vgetCapacity\x12V\n" +
+	"\x11get_image_listing\x18\x17 \x01(\v2(.kopia_repository.GetImageListingRequestH\x00R\x0fgetImageListing\x1a?\n" +
 	"\x11TraceContextEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\t\n" +
-	"\arequest\"\xbe\t\n" +
+	"\arequest\"\x97\n" +
+	"\n" +
 	"\x0fSessionResponse\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\x03R\trequestId\x12\x19\n" +
@@ -2435,7 +2574,8 @@ const file_repository_server_proto_rawDesc = "" +
 	"\x11prefetch_contents\x18\x13 \x01(\v2*.kopia_repository.PrefetchContentsResponseH\x00R\x10prefetchContents\x12f\n" +
 	"\x16apply_retention_policy\x18\x14 \x01(\v2..kopia_repository.ApplyRetentionPolicyResponseH\x00R\x14applyRetentionPolicy\x12Y\n" +
 	"\x11send_notification\x18\x15 \x01(\v2*.kopia_repository.SendNotificationResponseH\x00R\x10sendNotification\x12J\n" +
-	"\fget_capacity\x18\x16 \x01(\v2%.kopia_repository.GetCapacityResponseH\x00R\vgetCapacityB\n" +
+	"\fget_capacity\x18\x16 \x01(\v2%.kopia_repository.GetCapacityResponseH\x00R\vgetCapacity\x12W\n" +
+	"\x11get_image_listing\x18\x17 \x01(\v2).kopia_repository.GetImageListingResponseH\x00R\x0fgetImageListingB\n" +
 	"\n" +
 	"\bresponse*\x81\x01\n" +
 	"\x18NotificationEventArgType\x12\x14\n" +
@@ -2459,7 +2599,7 @@ func file_repository_server_proto_rawDescGZIP() []byte {
 }
 
 var file_repository_server_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_repository_server_proto_msgTypes = make([]protoimpl.MessageInfo, 37)
+var file_repository_server_proto_msgTypes = make([]protoimpl.MessageInfo, 39)
 var file_repository_server_proto_goTypes = []any{
 	(NotificationEventArgType)(0),        // 0: kopia_repository.NotificationEventArgType
 	(ErrorResponse_Code)(0),              // 1: kopia_repository.ErrorResponse.Code
@@ -2494,25 +2634,27 @@ var file_repository_server_proto_goTypes = []any{
 	(*SendNotificationResponse)(nil),     // 30: kopia_repository.SendNotificationResponse
 	(*GetCapacityRequest)(nil),           // 31: kopia_repository.GetCapacityRequest
 	(*GetCapacityResponse)(nil),          // 32: kopia_repository.GetCapacityResponse
-	(*SessionRequest)(nil),               // 33: kopia_repository.SessionRequest
-	(*SessionResponse)(nil),              // 34: kopia_repository.SessionResponse
-	nil,                                  // 35: kopia_repository.ManifestEntryMetadata.LabelsEntry
-	nil,                                  // 36: kopia_repository.PutManifestRequest.LabelsEntry
-	nil,                                  // 37: kopia_repository.FindManifestsRequest.LabelsEntry
-	nil,                                  // 38: kopia_repository.SessionRequest.TraceContextEntry
+	(*GetImageListingRequest)(nil),       // 33: kopia_repository.GetImageListingRequest
+	(*GetImageListingResponse)(nil),      // 34: kopia_repository.GetImageListingResponse
+	(*SessionRequest)(nil),               // 35: kopia_repository.SessionRequest
+	(*SessionResponse)(nil),              // 36: kopia_repository.SessionResponse
+	nil,                                  // 37: kopia_repository.ManifestEntryMetadata.LabelsEntry
+	nil,                                  // 38: kopia_repository.PutManifestRequest.LabelsEntry
+	nil,                                  // 39: kopia_repository.FindManifestsRequest.LabelsEntry
+	nil,                                  // 40: kopia_repository.SessionRequest.TraceContextEntry
 }
 var file_repository_server_proto_depIdxs = []int32{
-	35, // 0: kopia_repository.ManifestEntryMetadata.labels:type_name -> kopia_repository.ManifestEntryMetadata.LabelsEntry
+	37, // 0: kopia_repository.ManifestEntryMetadata.labels:type_name -> kopia_repository.ManifestEntryMetadata.LabelsEntry
 	1,  // 1: kopia_repository.ErrorResponse.code:type_name -> kopia_repository.ErrorResponse.Code
 	6,  // 2: kopia_repository.InitializeSessionResponse.parameters:type_name -> kopia_repository.RepositoryParameters
 	2,  // 3: kopia_repository.GetContentInfoResponse.info:type_name -> kopia_repository.ContentInfo
 	3,  // 4: kopia_repository.GetManifestResponse.metadata:type_name -> kopia_repository.ManifestEntryMetadata
-	36, // 5: kopia_repository.PutManifestRequest.labels:type_name -> kopia_repository.PutManifestRequest.LabelsEntry
-	37, // 6: kopia_repository.FindManifestsRequest.labels:type_name -> kopia_repository.FindManifestsRequest.LabelsEntry
+	38, // 5: kopia_repository.PutManifestRequest.labels:type_name -> kopia_repository.PutManifestRequest.LabelsEntry
+	39, // 6: kopia_repository.FindManifestsRequest.labels:type_name -> kopia_repository.FindManifestsRequest.LabelsEntry
 	3,  // 7: kopia_repository.FindManifestsResponse.metadata:type_name -> kopia_repository.ManifestEntryMetadata
 	0,  // 8: kopia_repository.SendNotificationRequest.event_args_type:type_name -> kopia_repository.NotificationEventArgType
 	4,  // 9: kopia_repository.GetCapacityResponse.capacity:type_name -> kopia_repository.Capacity
-	38, // 10: kopia_repository.SessionRequest.trace_context:type_name -> kopia_repository.SessionRequest.TraceContextEntry
+	40, // 10: kopia_repository.SessionRequest.trace_context:type_name -> kopia_repository.SessionRequest.TraceContextEntry
 	7,  // 11: kopia_repository.SessionRequest.initialize_session:type_name -> kopia_repository.InitializeSessionRequest
 	9,  // 12: kopia_repository.SessionRequest.get_content_info:type_name -> kopia_repository.GetContentInfoRequest
 	13, // 13: kopia_repository.SessionRequest.flush:type_name -> kopia_repository.FlushRequest
@@ -2526,27 +2668,29 @@ var file_repository_server_proto_depIdxs = []int32{
 	27, // 21: kopia_repository.SessionRequest.apply_retention_policy:type_name -> kopia_repository.ApplyRetentionPolicyRequest
 	29, // 22: kopia_repository.SessionRequest.send_notification:type_name -> kopia_repository.SendNotificationRequest
 	31, // 23: kopia_repository.SessionRequest.get_capacity:type_name -> kopia_repository.GetCapacityRequest
-	5,  // 24: kopia_repository.SessionResponse.error:type_name -> kopia_repository.ErrorResponse
-	8,  // 25: kopia_repository.SessionResponse.initialize_session:type_name -> kopia_repository.InitializeSessionResponse
-	10, // 26: kopia_repository.SessionResponse.get_content_info:type_name -> kopia_repository.GetContentInfoResponse
-	14, // 27: kopia_repository.SessionResponse.flush:type_name -> kopia_repository.FlushResponse
-	16, // 28: kopia_repository.SessionResponse.write_content:type_name -> kopia_repository.WriteContentResponse
-	12, // 29: kopia_repository.SessionResponse.get_content:type_name -> kopia_repository.GetContentResponse
-	18, // 30: kopia_repository.SessionResponse.get_manifest:type_name -> kopia_repository.GetManifestResponse
-	20, // 31: kopia_repository.SessionResponse.put_manifest:type_name -> kopia_repository.PutManifestResponse
-	24, // 32: kopia_repository.SessionResponse.find_manifests:type_name -> kopia_repository.FindManifestsResponse
-	22, // 33: kopia_repository.SessionResponse.delete_manifest:type_name -> kopia_repository.DeleteManifestResponse
-	26, // 34: kopia_repository.SessionResponse.prefetch_contents:type_name -> kopia_repository.PrefetchContentsResponse
-	28, // 35: kopia_repository.SessionResponse.apply_retention_policy:type_name -> kopia_repository.ApplyRetentionPolicyResponse
-	30, // 36: kopia_repository.SessionResponse.send_notification:type_name -> kopia_repository.SendNotificationResponse
-	32, // 37: kopia_repository.SessionResponse.get_capacity:type_name -> kopia_repository.GetCapacityResponse
-	33, // 38: kopia_repository.KopiaRepository.Session:input_type -> kopia_repository.SessionRequest
-	34, // 39: kopia_repository.KopiaRepository.Session:output_type -> kopia_repository.SessionResponse
-	39, // [39:40] is the sub-list for method output_type
-	38, // [38:39] is the sub-list for method input_type
-	38, // [38:38] is the sub-list for extension type_name
-	38, // [38:38] is the sub-list for extension extendee
-	0,  // [0:38] is the sub-list for field type_name
+	33, // 24: kopia_repository.SessionRequest.get_image_listing:type_name -> kopia_repository.GetImageListingRequest
+	5,  // 25: kopia_repository.SessionResponse.error:type_name -> kopia_repository.ErrorResponse
+	8,  // 26: kopia_repository.SessionResponse.initialize_session:type_name -> kopia_repository.InitializeSessionResponse
+	10, // 27: kopia_repository.SessionResponse.get_content_info:type_name -> kopia_repository.GetContentInfoResponse
+	14, // 28: kopia_repository.SessionResponse.flush:type_name -> kopia_repository.FlushResponse
+	16, // 29: kopia_repository.SessionResponse.write_content:type_name -> kopia_repository.WriteContentResponse
+	12, // 30: kopia_repository.SessionResponse.get_content:type_name -> kopia_repository.GetContentResponse
+	18, // 31: kopia_repository.SessionResponse.get_manifest:type_name -> kopia_repository.GetManifestResponse
+	20, // 32: kopia_repository.SessionResponse.put_manifest:type_name -> kopia_repository.PutManifestResponse
+	24, // 33: kopia_repository.SessionResponse.find_manifests:type_name -> kopia_repository.FindManifestsResponse
+	22, // 34: kopia_repository.SessionResponse.delete_manifest:type_name -> kopia_repository.DeleteManifestResponse
+	26, // 35: kopia_repository.SessionResponse.prefetch_contents:type_name -> kopia_repository.PrefetchContentsResponse
+	28, // 36: kopia_repository.SessionResponse.apply_retention_policy:type_name -> kopia_repository.ApplyRetentionPolicyResponse
+	30, // 37: kopia_repository.SessionResponse.send_notification:type_name -> kopia_repository.SendNotificationResponse
+	32, // 38: kopia_repository.SessionResponse.get_capacity:type_name -> kopia_repository.GetCapacityResponse
+	34, // 39: kopia_repository.SessionResponse.get_image_listing:type_name -> kopia_repository.GetImageListingResponse
+	35, // 40: kopia_repository.KopiaRepository.Session:input_type -> kopia_repository.SessionRequest
+	36, // 41: kopia_repository.KopiaRepository.Session:output_type -> kopia_repository.SessionResponse
+	41, // [41:42] is the sub-list for method output_type
+	40, // [40:41] is the sub-list for method input_type
+	40, // [40:40] is the sub-list for extension type_name
+	40, // [40:40] is the sub-list for extension extendee
+	0,  // [0:40] is the sub-list for field type_name
 }
 
 func init() { file_repository_server_proto_init() }
@@ -2555,7 +2699,7 @@ func file_repository_server_proto_init() {
 		return
 	}
 	file_repository_server_proto_msgTypes[12].OneofWrappers = []any{}
-	file_repository_server_proto_msgTypes[31].OneofWrappers = []any{
+	file_repository_server_proto_msgTypes[33].OneofWrappers = []any{
 		(*SessionRequest_InitializeSession)(nil),
 		(*SessionRequest_GetContentInfo)(nil),
 		(*SessionRequest_Flush)(nil),
@@ -2569,8 +2713,9 @@ func file_repository_server_proto_init() {
 		(*SessionRequest_ApplyRetentionPolicy)(nil),
 		(*SessionRequest_SendNotification)(nil),
 		(*SessionRequest_GetCapacity)(nil),
+		(*SessionRequest_GetImageListing)(nil),
 	}
-	file_repository_server_proto_msgTypes[32].OneofWrappers = []any{
+	file_repository_server_proto_msgTypes[34].OneofWrappers = []any{
 		(*SessionResponse_Error)(nil),
 		(*SessionResponse_InitializeSession)(nil),
 		(*SessionResponse_GetContentInfo)(nil),
@@ -2585,6 +2730,7 @@ func file_repository_server_proto_init() {
 		(*SessionResponse_ApplyRetentionPolicy)(nil),
 		(*SessionResponse_SendNotification)(nil),
 		(*SessionResponse_GetCapacity)(nil),
+		(*SessionResponse_GetImageListing)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -2592,7 +2738,7 @@ func file_repository_server_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_repository_server_proto_rawDesc), len(file_repository_server_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   37,
+			NumMessages:   39,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

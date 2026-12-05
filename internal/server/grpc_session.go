@@ -212,6 +212,7 @@ func (s *Server) Session(srv grpcapi.KopiaRepository_SessionServer) error {
 
 var tracer = otel.Tracer("kopia/grpc")
 
+//nolint:gocyclo // one case for each request type
 func (s *Server) handleSessionRequest(ctx context.Context, dw repo.DirectRepositoryWriter, authz auth.AuthorizationInfo, usernameAtHostname string, req *grpcapi.SessionRequest, respond func(*grpcapi.SessionResponse)) {
 	if req.GetTraceContext() != nil {
 		var tc propagation.TraceContext
@@ -231,6 +232,10 @@ func (s *Server) handleSessionRequest(ctx context.Context, dw repo.DirectReposit
 
 	case *grpcapi.SessionRequest_Flush:
 		respond(handleFlushRequest(ctx, dw, authz, inner.Flush))
+
+		// a client that wrote an image flushes it: it is described while the
+		// storage is awake, before a client lists it
+		s.precomputeImageListing() //nolint:contextcheck // the listing is worked out in the background, beyond the session
 
 	case *grpcapi.SessionRequest_GetManifest:
 		respond(handleGetManifestRequest(ctx, dw, authz, inner.GetManifest))
@@ -255,6 +260,9 @@ func (s *Server) handleSessionRequest(ctx context.Context, dw repo.DirectReposit
 
 	case *grpcapi.SessionRequest_GetCapacity:
 		respond(s.handleGetCapacityRequest(ctx, dw, authz, inner.GetCapacity))
+
+	case *grpcapi.SessionRequest_GetImageListing:
+		respond(s.handleGetImageListingRequest(ctx, authz, inner.GetImageListing))
 
 	case *grpcapi.SessionRequest_InitializeSession:
 		respond(errorResponse(errors.New("InitializeSession must be the first request in a session")))
@@ -690,6 +698,7 @@ func (s *Server) handleInitialSessionHandshake(srv grpcapi.KopiaRepository_Sessi
 					HmacSecret:                 dr.ContentReader().ContentFormat().GetHmacSecret(),
 					Splitter:                   dr.ObjectFormat().Splitter,
 					SupportsContentCompression: scc,
+					SupportsImageListing:       true,
 				},
 			},
 		},

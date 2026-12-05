@@ -9,6 +9,7 @@ import (
 
 	"github.com/kopia/kopia/fs"
 	"github.com/kopia/kopia/repo"
+	"github.com/kopia/kopia/repo/manifest"
 	"github.com/kopia/kopia/snapshot"
 	"github.com/kopia/kopia/snapshot/snapshotfs"
 )
@@ -20,9 +21,27 @@ const maxMetadataSize = 16 << 20
 // particular order. Checkpoints of runs in progress or failed are left out:
 // they are not images.
 func ListSnapshots(ctx context.Context, rep repo.Repository) ([]*snapshot.Manifest, error) {
-	ids, err := snapshot.ListSnapshotManifests(ctx, rep, nil, map[string]string{TagKey: TagValue})
+	return ListSnapshotsWhere(ctx, rep, nil)
+}
+
+// ListSnapshotsWhere is ListSnapshots of the snapshots whose manifest labels
+// keep accepts; nil keeps all. A repository server keeps those its client
+// may read.
+func ListSnapshotsWhere(ctx context.Context, rep repo.Repository, keep func(labels map[string]string) bool) ([]*snapshot.Manifest, error) {
+	entries, err := rep.FindManifests(ctx, map[string]string{
+		manifest.TypeLabelKey: snapshot.ManifestType,
+		TagKey:                TagValue,
+	})
 	if err != nil {
 		return nil, errors.Wrap(err, "unable to list image snapshots")
+	}
+
+	ids := make([]manifest.ID, 0, len(entries))
+
+	for _, e := range entries {
+		if keep == nil || keep(e.Labels) {
+			ids = append(ids, e.ID)
+		}
 	}
 
 	mans, err := snapshot.LoadSnapshots(ctx, rep, ids)

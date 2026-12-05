@@ -103,8 +103,9 @@ func (c *imageSpaceCache) setFile(file func() string) {
 }
 
 // get returns the space of a source's images if it was calculated for
-// exactly these images, and otherwise starts calculating it and returns nil.
-func (c *imageSpaceCache) get(ctx context.Context, rep repo.Repository, src snapshot.SourceInfo, mans []*snapshot.Manifest) *imageSpaceEntry {
+// exactly these images, and otherwise starts calculating it as work of w
+// and returns nil.
+func (c *imageSpaceCache) get(ctx context.Context, w *backgroundWork, src snapshot.SourceInfo, mans []*snapshot.Manifest) *imageSpaceEntry {
 	key := imageSetKey(mans)
 
 	c.mu.Lock()
@@ -128,11 +129,13 @@ func (c *imageSpaceCache) get(ctx context.Context, rep repo.Repository, src snap
 		return e
 	}
 
-	c.entries[src] = &imageSpaceEntry{key: key}
+	entry := &imageSpaceEntry{key: key}
+	c.entries[src] = entry
 
 	mans = slices.Clone(mans)
 
-	go func() {
+	//nolint:contextcheck // the space is calculated in the background, beyond the request
+	started := w.spawn(func(ctx context.Context, rep repo.Repository) {
 		c.running.Lock()
 		defer c.running.Unlock()
 
@@ -146,13 +149,25 @@ func (c *imageSpaceCache) get(ctx context.Context, rep repo.Repository, src snap
 		c.mu.Lock()
 		defer c.mu.Unlock()
 
-		if e := c.entries[src]; e != nil && e.key == key {
-			e.done, e.space, e.err = true, space, err
-			if err == nil {
-				c.saveLocked(ctx)
-			}
+		if c.entries[src] != entry {
+			return
 		}
-	}()
+
+		// stopped, for a repository that is closed: calculated again next time
+		if ctx.Err() != nil {
+			delete(c.entries, src)
+			return
+		}
+
+		entry.done, entry.space, entry.err = true, space, err
+		if err == nil {
+			c.saveLocked(ctx)
+		}
+	})
+
+	if !started {
+		delete(c.entries, src)
+	}
 
 	return nil
 }

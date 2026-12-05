@@ -129,6 +129,12 @@ type Server struct {
 	// imageDetails keeps the layout and metadata of each image.
 	imageDetails imageDetailsCache
 
+	// imageListingRunner works out the image listing in the background.
+	imageListingRunner coalescedRunner
+
+	// imageWork is the background work on images, which reads the repository.
+	imageWork backgroundWork
+
 	// lastRefreshStart is when the last refresh began reading the repository.
 	// +checklocks:nextRefreshTimeLock
 	lastRefreshStart time.Time
@@ -494,6 +500,10 @@ func (s *Server) imageDetailsCache() *imageDetailsCache {
 	return &s.imageDetails
 }
 
+func (s *Server) imageBackgroundWork() *backgroundWork {
+	return &s.imageWork
+}
+
 // refreshedSince reports whether a refresh began reading the repository at or
 // after t, so that it sees what other processes wrote to it before t.
 func (s *Server) refreshedSince(t time.Time) bool {
@@ -536,6 +546,9 @@ func (s *Server) refresh(ctx context.Context) error {
 	if err := rep.Refresh(ctx); err != nil {
 		return errors.Wrap(err, "unable to refresh repository")
 	}
+
+	// images that other processes wrote are described before a client asks
+	s.precomputeImageListing() //nolint:contextcheck // the listing is worked out in the background
 
 	if s.authenticator != nil {
 		if err := s.authenticator.Refresh(ctx); err != nil {
@@ -719,6 +732,9 @@ func (s *Server) SetRepository(ctx context.Context, rep repo.Repository) error {
 		s.stopAllSourceManagersLocked(ctx)
 		userLog(ctx).Debug("stopped all source managers")
 
+		// background work on images reads the repository: it stops first
+		s.imageWork.stop()
+
 		if err := s.rep.Close(ctx); err != nil {
 			return errors.Wrap(err, "unable to close previous repository")
 		}
@@ -743,6 +759,9 @@ func (s *Server) SetRepository(ctx context.Context, rep repo.Repository) error {
 	}
 
 	s.maint = maybeStartMaintenanceManager(ctx, s.rep, s, s.options.MinMaintenanceInterval)
+
+	s.imageWork.start(s.rootctx, s.rep) //nolint:contextcheck // the work outlives the call, until the repository is replaced
+	s.precomputeImageListing()          //nolint:contextcheck // the listing is worked out in the background
 
 	s.sched = scheduler.Start(context.WithoutCancel(ctx), s.getSchedulerItems, scheduler.Options{
 		TimeNow:        clock.Now,

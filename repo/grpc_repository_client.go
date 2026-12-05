@@ -361,6 +361,7 @@ type grpcRepositoryClient struct {
 	*immutableServerRepositoryParameters
 
 	serverSupportsContentCompression bool
+	serverSupportsImageListing       bool
 	omgr                             *object.Manager
 
 	findManifestsPageSize int32
@@ -1070,6 +1071,41 @@ func (r *grpcInnerSession) getCapacity(ctx context.Context) (blob.Capacity, erro
 		}
 	})
 }
+
+// SupportsImageListing implements RemoteImageListing.
+func (r *grpcRepositoryClient) SupportsImageListing() bool {
+	return r.serverSupportsImageListing
+}
+
+// ImageListing implements RemoteImageListing.
+func (r *grpcRepositoryClient) ImageListing(ctx context.Context, ids []manifest.ID) ([]byte, error) {
+	return maybeRetry(ctx, r, func(ctx context.Context, sess *grpcInnerSession) ([]byte, error) {
+		return sess.imageListing(ctx, ids)
+	})
+}
+
+func (r *grpcInnerSession) imageListing(ctx context.Context, ids []manifest.ID) ([]byte, error) {
+	req := &apipb.GetImageListingRequest{}
+	for _, id := range ids {
+		req.ManifestIds = append(req.ManifestIds, string(id))
+	}
+
+	return sendAndReceive(ctx, r, &apipb.SessionRequest{
+		Request: &apipb.SessionRequest_GetImageListing{
+			GetImageListing: req,
+		},
+	}, func(resp *apipb.SessionResponse) ([]byte, error) {
+		switch rr := resp.GetResponse().(type) {
+		case *apipb.SessionResponse_GetImageListing:
+			return rr.GetImageListing.GetListing(), nil
+
+		default:
+			return nil, unhandledSessionResponse(resp)
+		}
+	})
+}
+
+var _ RemoteImageListing = (*grpcRepositoryClient)(nil)
 
 func (r *grpcRepositoryClient) Time() time.Time {
 	return clock.Now()
@@ -1850,6 +1886,7 @@ func newGRPCAPIRepositoryForConnection(
 		}
 
 		rr.serverSupportsContentCompression = p.GetSupportsContentCompression()
+		rr.serverSupportsImageListing = p.GetSupportsImageListing()
 
 		rr.omgr, err = object.NewObjectManager(ctx, rr, rr.objectFormat, rr.metricsRegistry)
 		if err != nil {

@@ -82,14 +82,14 @@ func imageHostOf(rc requestContext) ImageHost {
 // handleImagesList lists the image snapshots of the repository's host, or of
 // every host with ?all=1.
 func handleImagesList(ctx context.Context, rc requestContext) (any, *apiError) {
-	mans, err := image.ListSnapshots(ctx, rc.rep)
+	all, err := image.ListSnapshots(ctx, rc.rep)
 	if err != nil {
 		return nil, internalServerError(err)
 	}
 
 	co := rc.rep.ClientOptions()
 
-	rc.srv.imageDetailsCache().keepOnly(mans)
+	mans := slices.Clone(all)
 
 	if rc.queryParam("all") == "" {
 		mans = slices.DeleteFunc(mans, func(m *snapshot.Manifest) bool { return m.Source.Host != co.Hostname })
@@ -109,47 +109,38 @@ func handleImagesList(ctx context.Context, rc requestContext) (any, *apiError) {
 		LocalUsername: co.Username,
 	}
 
+	listing := listImages(ctx, rc.srv, rc.rep, mans, all)
+
 	for _, m := range mans {
-		resp.Images = append(resp.Images, convertImageSnapshot(ctx, rc, m))
+		resp.Images = append(resp.Images, convertImageSnapshot(m, listing.Images[m.ID]))
 	}
 
-	addImageSpace(rc, mans, resp) //nolint:contextcheck // the space is calculated in the background, beyond the request
+	addImageSpace(listing, mans, resp)
 
 	return resp, nil
 }
 
 // addImageSpace adds the repository space of each listed source's images,
 // as far as it is calculated; a source's images are always listed together.
-func addImageSpace(rc requestContext, mans []*snapshot.Manifest, resp *serverapi.ImagesResponse) {
-	bySource := map[snapshot.SourceInfo][]*snapshot.Manifest{}
-
-	var order []snapshot.SourceInfo
-
-	for _, m := range mans {
-		if _, ok := bySource[m.Source]; !ok {
-			order = append(order, m.Source)
-		}
-
-		bySource[m.Source] = append(bySource[m.Source], m)
-	}
-
+func addImageSpace(listing *imageListing, mans []*snapshot.Manifest, resp *serverapi.ImagesResponse) {
 	exclusive := map[manifest.ID]int64{}
 
-	rc.srv.imageSpaceCache().setFile(func() string { return imageSpaceFilePath(rc) })
+	for _, m := range mans {
+		if slices.ContainsFunc(resp.Space, func(s *serverapi.ImageSourceSpace) bool { return s.Source == m.Source }) {
+			continue
+		}
 
-	for _, src := range order {
-		s := &serverapi.ImageSourceSpace{Source: src}
+		s := &serverapi.ImageSourceSpace{Source: m.Source}
 
-		switch e := rc.srv.imageSpaceCache().get(rc.srv.rootContext(), rc.rep, src, bySource[src]); {
-		case e == nil:
+		switch ls := listing.source(m.Source); {
+		case ls == nil, ls.Pending:
 			s.Pending = true
-		case e.err != nil:
-			s.Error = e.err.Error()
+		case ls.Error != "":
+			s.Error = ls.Error
 		default:
-			stored := e.space.StoredBytes
-			s.StoredBytes = &stored
+			s.StoredBytes = ls.StoredBytes
 
-			maps.Copy(exclusive, e.space.ExclusiveBytes)
+			maps.Copy(exclusive, ls.ExclusiveBytes)
 		}
 
 		resp.Space = append(resp.Space, s)
@@ -162,23 +153,9 @@ func addImageSpace(rc requestContext, mans []*snapshot.Manifest, resp *serverapi
 	}
 }
 
-// imageSpaceFilePath is where the server saves the space of the images: the
-// repository's cache directory, or "" when it has none.
-func imageSpaceFilePath(rc requestContext) string {
-	cfg := rc.srv.getOptions().ConfigFile
-	if cfg == "" {
-		return ""
-	}
-
-	opt, err := repo.GetCachingOptions(rc.req.Context(), cfg)
-	if err != nil || opt.CacheDirectory == "" {
-		return ""
-	}
-
-	return filepath.Join(opt.CacheDirectory, imageSpaceFileName)
-}
-
-func convertImageSnapshot(ctx context.Context, rc requestContext, m *snapshot.Manifest) *serverapi.ImageSnapshot {
+// convertImageSnapshot describes an image from its manifest and li, what was
+// read of its files.
+func convertImageSnapshot(m *snapshot.Manifest, li *listedImage) *serverapi.ImageSnapshot {
 	img := &serverapi.ImageSnapshot{
 		ID:          m.ID,
 		Source:      m.Source,
@@ -194,10 +171,14 @@ func convertImageSnapshot(ctx context.Context, rc requestContext, m *snapshot.Ma
 		img.Size = m.RootEntry.DirSummary.TotalFileSize
 	}
 
-	l, md, err := rc.srv.imageDetailsCache().get(ctx, rc.rep, m)
+	if li == nil {
+		// the repository server did not know the image yet
+		img.MetadataError = "the image is not described yet"
+		return img
+	}
 
 	// the disk map is an extra; the image is listed without it
-	if l != nil {
+	if l := li.Layout; l != nil {
 		img.DiskSize = l.DiskSize
 
 		for _, p := range l.Partitions {
@@ -210,8 +191,9 @@ func convertImageSnapshot(ctx context.Context, rc requestContext, m *snapshot.Ma
 		}
 	}
 
-	if err != nil {
-		img.MetadataError = err.Error()
+	md := li.Metadata
+	if md == nil {
+		img.MetadataError = li.Error
 		return img
 	}
 

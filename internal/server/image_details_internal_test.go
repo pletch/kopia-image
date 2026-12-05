@@ -79,7 +79,7 @@ func TestImageDetailsCache_readsOnce(t *testing.T) {
 	require.Equal(t, opens, rep.opens.Load())
 
 	// a deleted image is forgotten, and read again if it is ever listed
-	c.keepOnly(nil)
+	c.keepOnly(ctx, nil)
 
 	_, _, err = c.get(ctx, rep, man)
 	require.NoError(t, err)
