@@ -31,6 +31,7 @@ func mustCreateWebDAVTestSnapshot(t *testing.T, ctx context.Context, env *repote
 	require.NoError(t, repo.WriteSession(ctx, env.Repository, repo.WriteSessionOptions{Purpose: "Test"}, func(ctx context.Context, w repo.RepositoryWriter) error {
 		dir := mockfs.NewDirectory()
 		dir.AddFile("file1", []byte{1, 2, 3}, 0o644)
+		dir.AddFile("page.html", []byte("<html><script>alert(1)</script></html>"), 0o644)
 		dir.AddDir("dir1", 0o755).AddFile("file2", []byte{1, 2, 4}, 0o644)
 
 		man, err := upload.NewUploader(w).Upload(ctx, dir, nil, si)
@@ -286,6 +287,34 @@ func TestWebDAVMounts_BrowsePage(t *testing.T) {
 		status, body := uiWebDAVRequest(t, http.MethodGet, shareURL+"file1", acceptHTML)
 		require.Equal(t, http.StatusOK, status)
 		require.Equal(t, string([]byte{1, 2, 3}), body)
+	})
+
+	t.Run("FileIsNotRunByTheBrowser", func(t *testing.T) {
+		for _, header := range []http.Header{acceptHTML, nil} {
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, shareURL+"page.html", http.NoBody)
+			require.NoError(t, err)
+
+			maps.Copy(req.Header, header)
+			req.SetBasicAuth(servertesting.TestUIUsername, servertesting.TestUIPassword)
+
+			resp, err := http.DefaultClient.Do(req)
+			require.NoError(t, err)
+
+			body, err := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			require.NoError(t, err)
+
+			require.Equal(t, http.StatusOK, resp.StatusCode)
+			require.Contains(t, string(body), "<script>")
+			require.Equal(t, "sandbox", resp.Header.Get("Content-Security-Policy"))
+			require.Equal(t, "nosniff", resp.Header.Get("X-Content-Type-Options"))
+
+			if header != nil {
+				require.Equal(t, "attachment", resp.Header.Get("Content-Disposition"))
+			} else {
+				require.Empty(t, resp.Header.Get("Content-Disposition"))
+			}
+		}
 	})
 
 	t.Run("SharesPage", func(t *testing.T) {

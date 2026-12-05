@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode"
 
 	pkgerrors "github.com/pkg/errors"
 	"golang.org/x/sys/windows"
@@ -54,6 +55,10 @@ func WriteVHDX(ctx context.Context, mediaDir, path, workDir string) (err error) 
 		return pkgerrors.Wrap(err, "invalid path")
 	}
 
+	if err := checkDiskpartPath(path); err != nil {
+		return err
+	}
+
 	size, err := TreeSize(mediaDir)
 	if err != nil {
 		return err
@@ -63,6 +68,10 @@ func WriteVHDX(ctx context.Context, mediaDir, path, workDir string) (err error) 
 
 	mnt, err := newMountDir(workDir)
 	if err != nil {
+		return err
+	}
+
+	if err := checkDiskpartPath(mnt); err != nil {
 		return err
 	}
 
@@ -188,7 +197,20 @@ func diskpart(ctx context.Context, workDir, script string) error {
 	return nil
 }
 
+// checkDiskpartPath refuses a path that quoteDiskpart cannot quote: diskpart
+// reads a script line by line and has no escapes, so a line break in a path
+// would add commands, such as "clean" on another disk, and a quote would end
+// it.
+func checkDiskpartPath(path string) error {
+	if strings.ContainsFunc(path, func(r rune) bool { return r == '"' || unicode.IsControl(r) }) {
+		return pkgerrors.Errorf("%q cannot be passed to diskpart: it contains a quote or a control character", path)
+	}
+
+	return nil
+}
+
 // quoteDiskpart quotes a path for diskpart, which takes it without escapes.
+// The path has passed checkDiskpartPath.
 func quoteDiskpart(path string) string {
 	return `"` + path + `"`
 }

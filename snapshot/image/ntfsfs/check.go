@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"math"
 	"unicode/utf16"
 
 	"github.com/pkg/errors"
@@ -172,8 +173,16 @@ const (
 	checkedFlagDirectory
 )
 
-func checkNTFS(ctx context.Context, vol io.ReaderAt, volSize int64, mft io.ReaderAt, opt CheckOptions) (*CheckResult, error) {
+func checkNTFS(ctx context.Context, vol io.ReaderAt, volSize int64, mft io.ReaderAt, opt CheckOptions) (res *CheckResult, err error) {
 	c := &checker{vol: vol, volSize: volSize, mft: mft, opt: opt, r: &CheckResult{}}
+
+	// the volume may come from a crafted image: a bug the checker has on it
+	// fails the check rather than the process, such as a repository server
+	defer func() {
+		if r := recover(); r != nil {
+			res, err = c.r, errors.Errorf("NTFS check failed: %v", r)
+		}
+	}()
 
 	if !c.checkBootSector() {
 		return c.r, nil
@@ -218,7 +227,11 @@ func (c *checker) checkBootSector() bool {
 	c.totalSector = int64(binary.LittleEndian.Uint64(boot[0x28:])) //nolint:gosec
 	c.mftLCN = int64(binary.LittleEndian.Uint64(boot[0x30:]))      //nolint:gosec
 
-	if c.sectorSize < bootSectorSize || c.sectorSize&(c.sectorSize-1) != 0 || c.r.ClusterSize <= 0 || c.totalSector <= 0 {
+	// sizes from the boot sector are bounded before any arithmetic on them,
+	// so that a crafted one cannot overflow
+	if c.sectorSize < bootSectorSize || c.sectorSize&(c.sectorSize-1) != 0 ||
+		c.r.ClusterSize <= 0 || c.r.ClusterSize > maxClusterSize ||
+		c.totalSector <= 0 || c.totalSector >= math.MaxInt64/c.sectorSize {
 		c.r.addProblemf("the boot sector has invalid geometry: %v-byte sectors, %v-byte clusters, %v sectors", c.sectorSize, c.r.ClusterSize, c.totalSector)
 		return false
 	}
@@ -336,6 +349,29 @@ func (c *checker) readRecord(n int64) (*mftRecord, error) {
 	return rec, nil
 }
 
+// maxClusterSize is the largest NTFS cluster size, 2 MiB.
+const maxClusterSize = 2 << 20
+
+// maxMFTRecords bounds the records of an $MFT whose size comes from a
+// crafted image, before anything is allocated per record: NTFS has at most
+// 2^32 files.
+const maxMFTRecords = 1 << 32
+
+// mftRecords returns the number of records of the $MFT stream, refusing a
+// size that cannot be real: larger than the volume or than NTFS allows.
+func (c *checker) mftRecords() (int64, error) {
+	size := mftSize(c.mft)
+
+	switch {
+	case size <= 0:
+		return 0, errors.New("the $MFT stream is empty")
+	case size > c.volSize || size/c.recordSize > maxMFTRecords:
+		return 0, errors.Errorf("the $MFT stream is %v bytes, larger than its volume or NTFS allows", size)
+	}
+
+	return size / c.recordSize, nil
+}
+
 // attributeContent returns a small attribute's content: a resident
 // attribute's value or a non-resident one's data read from its runs.
 func (c *checker) attributeContent(a *attribute) ([]byte, error) {
@@ -361,9 +397,18 @@ func (c *checker) attributeContent(a *attribute) ([]byte, error) {
 			break
 		}
 
-		n := min(r.length*c.r.ClusterSize, a.dataSize-pos)
+		// the run's length and LCN come from the image: bound them before
+		// multiplying, the length by the clusters still to read
+		n := a.dataSize - pos
+		if r.length < (n+c.r.ClusterSize-1)/c.r.ClusterSize {
+			n = r.length * c.r.ClusterSize
+		}
 
 		if !r.sparse {
+			if r.lcn < 0 || r.lcn >= c.r.Clusters {
+				return nil, errors.Errorf("a run starts at LCN %v, outside the volume", r.lcn)
+			}
+
 			if _, err := c.vol.ReadAt(out[pos:pos+n], r.lcn*c.r.ClusterSize); err != nil && !errors.Is(err, io.EOF) {
 				return nil, errors.Wrapf(err, "unable to read clusters at LCN %v", r.lcn)
 			}
@@ -381,13 +426,13 @@ func (c *checker) attributeContent(a *attribute) ([]byte, error) {
 
 // scanMFT checks every MFT record and the clusters the in-use ones claim.
 func (c *checker) scanMFT(ctx context.Context) error {
-	size := mftSize(c.mft)
-	if size <= 0 {
-		c.r.addProblemf("the $MFT stream is empty")
+	records, err := c.mftRecords()
+	if err != nil {
+		c.r.addProblemf("%v", err)
 		return nil
 	}
 
-	c.r.MFTRecords = size / c.recordSize
+	c.r.MFTRecords = records
 	c.recordFlags = make([]uint8, c.r.MFTRecords)
 	c.recordSeq = make([]uint16, c.r.MFTRecords)
 
@@ -534,7 +579,7 @@ func (c *checker) checkAttribute(n int64, a *attribute, isBase bool) {
 // claimClusters marks a run's clusters as referenced, noting clusters outside
 // the volume, free in $Bitmap or already claimed by another run.
 func (c *checker) claimClusters(record, lcn, length int64) {
-	if lcn < 0 || length <= 0 || lcn+length > c.r.Clusters {
+	if lcn < 0 || length <= 0 || lcn > c.r.Clusters || length > c.r.Clusters-lcn {
 		c.outside.add(lcn, length, record)
 		return
 	}

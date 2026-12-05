@@ -24,6 +24,23 @@ type throttledConn struct {
 	net.Conn
 
 	up, down *rate.Limiter
+
+	// closed ends the waits for the limiters when the connection closes, so
+	// that closing a slow connection does not wait for its pacing.
+	closed context.Context //nolint:containedctx
+	close  context.CancelFunc
+}
+
+func newThrottledConn(conn net.Conn, up, down *rate.Limiter) *throttledConn {
+	closed, closeConn := context.WithCancel(context.Background())
+
+	return &throttledConn{Conn: conn, up: up, down: down, closed: closed, close: closeConn}
+}
+
+func (c *throttledConn) Close() error {
+	c.close()
+
+	return c.Conn.Close() //nolint:wrapcheck
 }
 
 func newLimiter(bytesPerSecond float64) *rate.Limiter {
@@ -44,7 +61,7 @@ func (c *throttledConn) Write(p []byte) (int, error) {
 	for len(p) > 0 {
 		n := min(len(p), throttledConnBurst)
 
-		if err := c.up.WaitN(context.Background(), n); err != nil {
+		if err := c.up.WaitN(c.closed, n); err != nil {
 			return written, errors.Wrap(err, "upload throttling")
 		}
 
@@ -68,7 +85,7 @@ func (c *throttledConn) Read(p []byte) (int, error) {
 
 	n, err := c.Conn.Read(p[:min(len(p), throttledConnBurst)])
 	if n > 0 {
-		if werr := c.down.WaitN(context.Background(), n); werr != nil && err == nil {
+		if werr := c.down.WaitN(c.closed, n); werr != nil && err == nil {
 			err = errors.Wrap(werr, "download throttling")
 		}
 	}
@@ -96,11 +113,7 @@ func throttledDialer(uri string, limits *throttling.Limits) func(ctx context.Con
 			return nil, err //nolint:wrapcheck
 		}
 
-		return &throttledConn{
-			Conn: conn,
-			up:   newLimiter(limits.UploadBytesPerSecond),
-			down: newLimiter(limits.DownloadBytesPerSecond),
-		}, nil
+		return newThrottledConn(conn, newLimiter(limits.UploadBytesPerSecond), newLimiter(limits.DownloadBytesPerSecond)), nil
 	}
 }
 

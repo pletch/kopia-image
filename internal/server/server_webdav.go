@@ -114,6 +114,8 @@ func (s *Server) handleWebDAV(ctx context.Context, rc requestContext) {
 		return
 	}
 
+	setWebDAVFileHeaders(rc.w.Header(), wantsWebDAVBrowsePage(rc.req))
+
 	h := &webdav.Handler{
 		Prefix:     prefix,
 		FileSystem: fsys,
@@ -121,6 +123,21 @@ func (s *Server) handleWebDAV(ctx context.Context, rc requestContext) {
 	}
 
 	h.ServeHTTP(rc.w, rc.req)
+}
+
+// setWebDAVFileHeaders keeps a browser from running the files the WebDAV
+// handler serves. They are snapshot content, which any client of the
+// repository may have written, served from the origin of the web UI: an HTML
+// or SVG file opened in the browser would otherwise run its scripts with the
+// UI user's access to the server. A browser downloads a file instead of
+// showing it; WebDAV clients ignore these headers.
+func setWebDAVFileHeaders(h http.Header, browser bool) {
+	h.Set("Content-Security-Policy", "sandbox")
+	h.Set("X-Content-Type-Options", "nosniff")
+
+	if browser {
+		h.Set("Content-Disposition", "attachment")
+	}
 }
 
 // webdavShareURL returns the URL under which the server exposes the given snapshot directory,

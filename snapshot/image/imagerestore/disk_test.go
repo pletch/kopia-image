@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -463,4 +464,35 @@ func TestRestoreDisk_partialWithEveryVolume(t *testing.T) {
 	require.NoError(t, target.Close())
 
 	verifyRestoredDisk(t, path, s, contents)
+}
+
+// writeRecorder records the offsets a section writes at.
+type writeRecorder struct {
+	Target
+
+	offsets []int64
+}
+
+func (w *writeRecorder) WriteAt(p []byte, off int64) (int, error) {
+	w.offsets = append(w.offsets, off)
+	return len(p), nil
+}
+
+func TestSection_offsetsNearMaxInt64(t *testing.T) {
+	w := &writeRecorder{}
+	s := &section{t: w, offset: 1 << 20, length: 1 << 20}
+
+	_, err := s.WriteAt(make([]byte, 4096), 1<<20-4096)
+	require.NoError(t, err)
+
+	// off+len overflowed int64 and passed the bounds check
+	for _, off := range []int64{math.MaxInt64 - 100, -1, 1<<20 - 4095} {
+		_, err = s.WriteAt(make([]byte, 4096), off)
+		require.Error(t, err, "write at %v", off)
+
+		_, err = s.ReadAt(make([]byte, 4096), off)
+		require.Error(t, err, "read at %v", off)
+	}
+
+	require.Equal(t, []int64{2<<20 - 4096}, w.offsets)
 }

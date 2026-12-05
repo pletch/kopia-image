@@ -632,6 +632,13 @@ func (c *commandRepositorySyncTo) runSyncBlobs(ctx context.Context, src blob.Rea
 	tt := timetrack.Start()
 
 	for phase := range numSyncPhases {
+		// With BLOBs gone from the source, the destination may hold indexes
+		// whose packs it lacks: it must not get the format blob, which would
+		// make it look like a complete repository.
+		if phase == syncPhaseFormat && vanished.Load() > 0 {
+			break
+		}
+
 		if err := c.forEachParallel(ctx, plan.toCopy[phase], func(ctx context.Context, m blob.Metadata) error {
 			log(ctx).Debugf("Copying %v (%v bytes)...", m.BlobID, m.Length)
 

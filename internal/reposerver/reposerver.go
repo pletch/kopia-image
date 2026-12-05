@@ -732,7 +732,18 @@ func (s *Server) imageServiceMethods() []string {
 	return nil
 }
 
-func (s *Server) handleCallImageServiceRequest(ctx context.Context, authz auth.AuthorizationInfo, req *grpcapi.CallImageServiceRequest) *grpcapi.SessionResponse {
+// recoverImageRequest turns a panic answering a request about images into
+// an error response. The images may be crafted by any client that may read
+// them, and gRPC does not recover panics: one would end the server.
+func recoverImageRequest(resp **grpcapi.SessionResponse) {
+	if r := recover(); r != nil {
+		*resp = errorResponse(errors.Errorf("the request about images failed: %v", r))
+	}
+}
+
+func (s *Server) handleCallImageServiceRequest(ctx context.Context, authz auth.AuthorizationInfo, req *grpcapi.CallImageServiceRequest) (resp *grpcapi.SessionResponse) {
+	defer recoverImageRequest(&resp)
+
 	ctx, span := tracer.Start(ctx, "GRPCSession.CallImageService")
 	defer span.End()
 
@@ -757,7 +768,9 @@ func (s *Server) handleCallImageServiceRequest(ctx context.Context, authz auth.A
 	}
 }
 
-func (s *Server) handleGetImageListingRequest(ctx context.Context, authz auth.AuthorizationInfo, req *grpcapi.GetImageListingRequest) *grpcapi.SessionResponse {
+func (s *Server) handleGetImageListingRequest(ctx context.Context, authz auth.AuthorizationInfo, req *grpcapi.GetImageListingRequest) (resp *grpcapi.SessionResponse) {
+	defer recoverImageRequest(&resp)
+
 	ctx, span := tracer.Start(ctx, "GRPCSession.GetImageListing")
 	defer span.End()
 

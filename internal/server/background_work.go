@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"runtime/debug"
 	"sync"
 
 	"github.com/kopia/kopia/repo"
@@ -48,7 +49,17 @@ func (b *backgroundWork) spawn(f func(ctx context.Context, rep repo.Repository))
 
 	ctx, rep := b.ctx, b.rep
 
-	b.running.Go(func() { f(ctx, rep) })
+	b.running.Go(func() {
+		// background work reads images any client may have written: a bug
+		// on one is logged, and the server keeps serving
+		defer func() {
+			if r := recover(); r != nil {
+				userLog(ctx).Errorf("background work failed: %v\n%s", r, debug.Stack())
+			}
+		}()
+
+		f(ctx, rep)
+	})
 
 	return true
 }

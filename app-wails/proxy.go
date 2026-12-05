@@ -180,8 +180,13 @@ func (h *proxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // injectShim adds the window.kopiaUI shim to HTML pages so the web UI shows the
 // directory picker and "Browse" buttons it normally only shows in KopiaUI.
+//
+// Only the web UI's own pages get it. Snapshot files the server serves, from
+// /api/ downloads or /webdav/, may be HTML too: changing them would corrupt
+// a download, and the shim would hand a file from a snapshot the bridge to
+// KopiaUI's actions.
 func injectShim(resp *http.Response) error {
-	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
+	if !isUIPage(resp) {
 		return nil
 	}
 
@@ -201,6 +206,25 @@ func injectShim(resp *http.Response) error {
 	resp.Header.Del("Content-Encoding")
 
 	return nil
+}
+
+// isUIPage reports whether a response is a page of the web UI: complete,
+// HTML, not a download, and not under the paths that serve snapshot files.
+func isUIPage(resp *http.Response) bool {
+	if resp.StatusCode != http.StatusOK ||
+		!strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") ||
+		resp.Header.Get("Content-Disposition") != "" {
+		return false
+	}
+
+	if resp.Request != nil {
+		p := resp.Request.URL.Path
+		if strings.HasPrefix(p, "/api/") || p == "/webdav" || strings.HasPrefix(p, "/webdav/") {
+			return false
+		}
+	}
+
+	return true
 }
 
 // localDirectory returns the cleaned path of an existing folder on a local

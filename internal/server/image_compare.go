@@ -187,7 +187,15 @@ func (c *imageCompareJobs) run(ctx context.Context, rep repo.Repository, key str
 }
 
 // compareImages compares the images of j from rep.
-func compareImages(ctx context.Context, rep repo.Repository, j *serverapi.ImageCompareJob, seed uint64, progress func(volume, stage string, done, total int64)) (*imagecompare.Result, error) {
+func compareImages(ctx context.Context, rep repo.Repository, j *serverapi.ImageCompareJob, seed uint64, progress func(volume, stage string, done, total int64)) (res *imagecompare.Result, err error) {
+	// the images may be crafted by any client that may read them: a bug
+	// comparing them fails the comparison, not the server
+	defer func() {
+		if r := recover(); r != nil {
+			res, err = nil, errors.Errorf("comparing the images failed: %v", r)
+		}
+	}()
+
 	olderMan, err := snapshot.LoadSnapshot(ctx, rep, j.Older)
 	if err != nil {
 		return nil, errors.Wrap(err, "unable to load the older image")
@@ -208,7 +216,7 @@ func compareImages(ctx context.Context, rep repo.Repository, j *serverapi.ImageC
 		return nil, errors.Wrapf(err, "image %v", newerMan.ID)
 	}
 
-	res, err := imagecompare.Compare(ctx, rep, older, newer, imagecompare.Options{
+	res, err = imagecompare.Compare(ctx, rep, older, newer, imagecompare.Options{
 		Sample:   j.Sample,
 		Seed:     seed,
 		Files:    j.Files,

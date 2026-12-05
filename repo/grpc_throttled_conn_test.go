@@ -20,7 +20,7 @@ func TestThrottledConnPacesWritesAndReads(t *testing.T) {
 
 	const rate = 1 << 20 // 1 MiB/s
 
-	tc := &throttledConn{Conn: client, up: newLimiter(rate), down: newLimiter(rate)}
+	tc := newThrottledConn(client, newLimiter(rate), newLimiter(rate))
 
 	payload := make([]byte, 512<<10)
 
@@ -52,4 +52,41 @@ func TestThrottledDialerOnlyWhenLimited(t *testing.T) {
 	require.Nil(t, throttledDialer("dns:host:1", &throttling.Limits{ReadsPerSecond: 5}))
 	require.NotNil(t, throttledDialer("dns:host:1", &throttling.Limits{UploadBytesPerSecond: 1000}))
 	require.NotNil(t, throttledDialer("unix:/tmp/sock", &throttling.Limits{DownloadBytesPerSecond: 1000}))
+}
+
+func TestThrottledConnCloseEndsPacing(t *testing.T) {
+	t.Parallel()
+
+	client, server := net.Pipe()
+	defer server.Close()
+
+	// at 1 byte per second, the second burst would wait for 18 hours
+	tc := newThrottledConn(client, newLimiter(1), nil)
+
+	firstBurst := make(chan struct{})
+
+	go func() {
+		_, _ = io.CopyN(io.Discard, server, throttledConnBurst)
+
+		close(firstBurst)
+
+		_, _ = io.Copy(io.Discard, server)
+	}()
+
+	done := make(chan error, 1)
+
+	go func() {
+		_, err := tc.Write(make([]byte, 2*throttledConnBurst))
+		done <- err
+	}()
+
+	<-firstBurst
+	require.NoError(t, tc.Close())
+
+	select {
+	case err := <-done:
+		require.Error(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("Write still waits for its pacing after Close")
+	}
 }

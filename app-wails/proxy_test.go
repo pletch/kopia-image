@@ -19,8 +19,9 @@ func TestInjectShim(t *testing.T) {
 	const page = "<html><head><title>x</title></head><body></head></body></html>"
 
 	resp := &http.Response{
-		Header: http.Header{"Content-Type": {"text/html; charset=utf-8"}, "Content-Encoding": {"gzip"}, "Content-Length": {"5"}},
-		Body:   io.NopCloser(strings.NewReader(page)),
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": {"text/html; charset=utf-8"}, "Content-Encoding": {"gzip"}, "Content-Length": {"5"}},
+		Body:       io.NopCloser(strings.NewReader(page)),
 	}
 
 	if err := injectShim(resp); err != nil {
@@ -43,6 +44,38 @@ func TestInjectShim(t *testing.T) {
 
 	if resp.Header.Get("Content-Encoding") != "" {
 		t.Fatal("the body is no longer encoded")
+	}
+}
+
+func TestInjectShim_leavesSnapshotFilesAlone(t *testing.T) {
+	const page = "<html><head></head><body>a file from a snapshot</body></html>"
+
+	cases := map[string]func(*http.Response){
+		"download": func(r *http.Response) {
+			r.Header.Set("Content-Disposition", `attachment; filename="page.html"`)
+		},
+		"object":  func(r *http.Response) { r.Request = httptest.NewRequest(http.MethodGet, "/api/v1/objects/k123", nil) },
+		"webdav":  func(r *http.Response) { r.Request = httptest.NewRequest(http.MethodGet, "/webdav/all/page.html", nil) },
+		"partial": func(r *http.Response) { r.StatusCode = http.StatusPartialContent },
+	}
+
+	for name, modify := range cases {
+		resp := &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"text/html; charset=utf-8"}},
+			Body:       io.NopCloser(strings.NewReader(page)),
+			Request:    httptest.NewRequest(http.MethodGet, "/snapshots", nil),
+		}
+
+		modify(resp)
+
+		if err := injectShim(resp); err != nil {
+			t.Fatal(err)
+		}
+
+		if body, _ := io.ReadAll(resp.Body); string(body) != page {
+			t.Errorf("%v: the file was changed to %q", name, body)
+		}
 	}
 }
 

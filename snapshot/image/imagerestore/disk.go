@@ -502,7 +502,7 @@ type section struct {
 }
 
 func (s *section) ReadAt(b []byte, off int64) (int, error) {
-	if off < 0 || off+int64(len(b)) > s.length {
+	if off < 0 || off > s.length-int64(len(b)) {
 		return 0, errors.Errorf("read of %v bytes at %v outside the partition of %v bytes", len(b), off, s.length)
 	}
 
@@ -510,7 +510,7 @@ func (s *section) ReadAt(b []byte, off int64) (int, error) {
 }
 
 func (s *section) WriteAt(b []byte, off int64) (int, error) {
-	if off < 0 || off+int64(len(b)) > s.length {
+	if off < 0 || off > s.length-int64(len(b)) {
 		return 0, errors.Errorf("write of %v bytes at %v outside the partition of %v bytes", len(b), off, s.length)
 	}
 

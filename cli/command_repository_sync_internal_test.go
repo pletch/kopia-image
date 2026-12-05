@@ -292,6 +292,17 @@ func TestSyncTo_VanishedSourceBlobFailsAndSkipsDeletes(t *testing.T) {
 	require.Contains(t, e.dstData, blob.ID("p-old"))
 }
 
+func TestSyncTo_VanishedSourceBlobWritesNoFormatBlob(t *testing.T) {
+	// a first sync: without the format blob the destination is not taken
+	// for a complete repository whose indexes refer to a missing pack
+	e := newSyncTestEnv(testSyncSource(), blobtesting.DataMap{})
+	e.src.vanish = map[blob.ID]bool{"p0002": true}
+
+	require.ErrorContains(t, e.run(t, format.BlobStorageConfiguration{}), "disappeared from the source")
+	require.NotContains(t, e.dstData, blob.ID(format.KopiaRepositoryBlobID))
+	require.Contains(t, e.dstData, blob.ID("p0001"))
+}
+
 func TestSyncTo_DefersIndexesThatAppearDuringListing(t *testing.T) {
 	e := newSyncTestEnv(testSyncSource(), blobtesting.DataMap{})
 

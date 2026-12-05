@@ -60,8 +60,15 @@ func (v *Volume) ClusterUses(ctx context.Context, lcns []int64, opt ClusterUseOp
 	return clusterUses(ctx, v.cr, v.cr.Size(), mft, lcns, opt)
 }
 
-func clusterUses(ctx context.Context, vol io.ReaderAt, volSize int64, mft io.ReaderAt, lcns []int64, opt ClusterUseOptions) (map[int64]ClusterUse, error) {
+func clusterUses(ctx context.Context, vol io.ReaderAt, volSize int64, mft io.ReaderAt, lcns []int64, opt ClusterUseOptions) (uses map[int64]ClusterUse, err error) {
 	c := &checker{vol: vol, volSize: volSize, mft: mft, r: &CheckResult{}}
+
+	// the volume may come from a crafted image, see checkNTFS
+	defer func() {
+		if r := recover(); r != nil {
+			uses, err = nil, errors.Errorf("NTFS scan failed: %v", r)
+		}
+	}()
 
 	if !c.checkBootSector() || !c.readBitmaps() {
 		return nil, errors.Errorf("unable to read the file system: %v", strings.Join(c.r.Problems, "; "))
@@ -105,12 +112,11 @@ type ownerScan struct {
 }
 
 func (s *ownerScan) scan(ctx context.Context, c *checker, progress func(done, total int64)) error {
-	size := mftSize(c.mft)
-	if size <= 0 {
-		return errors.New("the $MFT stream is empty")
+	records, err := c.mftRecords()
+	if err != nil {
+		return err
 	}
 
-	records := size / c.recordSize
 	s.names = make([]string, records)
 	s.parents = make([]int64, records)
 
@@ -179,9 +185,14 @@ func (s *ownerScan) record(n int64, buf []byte) {
 
 // claim assigns the wanted clusters in [lcn, lcn+length) to record.
 func (s *ownerScan) claim(record, lcn, length int64) {
+	if lcn < 0 || length <= 0 {
+		return
+	}
+
 	i, _ := slices.BinarySearch(s.wanted, lcn)
 
-	for ; i < len(s.wanted) && s.wanted[i] < lcn+length; i++ {
+	// wanted[i] >= lcn, so the difference cannot overflow as lcn+length can
+	for ; i < len(s.wanted) && s.wanted[i]-lcn < length; i++ {
 		if s.owners[i] < 0 {
 			s.owners[i] = record
 		}

@@ -191,7 +191,12 @@ func (v *Volume) listing(mft int64, path string) (*dirListing, error) {
 // list reads the entries of the directory in an MFT entry, whose path in the
 // volume is path.
 func (v *Volume) list(mft int64, path string) ([]fs.Entry, error) {
-	var infos []*parser.FileInfo
+	var (
+		infos []*parser.FileInfo
+
+		// the subfolders whose records name this folder as their parent
+		ownSubfolders = map[int64]bool{}
+	)
 
 	err := v.call(func(ntfs *parser.NTFSContext) error {
 		dir, err := ntfs.GetMFT(mft)
@@ -200,6 +205,14 @@ func (v *Volume) list(mft int64, path string) ([]fs.Entry, error) {
 		}
 
 		infos = parser.ListDir(ntfs, dir)
+
+		for _, info := range infos {
+			if child, _, _, _, err := parser.ParseMFTId(info.MFTId); err == nil && info.IsDir {
+				if _, done := ownSubfolders[child]; !done {
+					ownSubfolders[child] = parentIs(ntfs, child, mft)
+				}
+			}
+		}
 
 		return nil
 	})
@@ -210,7 +223,7 @@ func (v *Volume) list(mft int64, path string) ([]fs.Entry, error) {
 	entries := make([]fs.Entry, 0, len(infos))
 
 	for _, info := range infos {
-		e, ok := v.newEntry(info, path)
+		e, ok := v.newEntry(info, path, ownSubfolders)
 		if ok {
 			entries = append(entries, e)
 		}
@@ -219,7 +232,28 @@ func (v *Volume) list(mft int64, path string) ([]fs.Entry, error) {
 	return entries, nil
 }
 
-func (v *Volume) newEntry(info *parser.FileInfo, parentPath string) (fs.Entry, bool) {
+// parentIs reports whether every name of the folder in MFT entry child is in
+// the folder in MFT entry parent. A folder has one parent; the index of
+// another folder that lists it, which a crafted image may hold, would make
+// the tree a graph with cycles, endless to walk.
+func parentIs(ntfs *parser.NTFSContext, child, parent int64) bool {
+	e, err := ntfs.GetMFT(child)
+	if err != nil {
+		return false
+	}
+
+	names := e.FileName(ntfs)
+
+	for _, n := range names {
+		if n.MftReference() != uint64(parent) { //nolint:gosec
+			return false
+		}
+	}
+
+	return len(names) > 0
+}
+
+func (v *Volume) newEntry(info *parser.FileInfo, parentPath string, ownSubfolders map[int64]bool) (fs.Entry, bool) {
 	mft, attrType, attrID, stream, err := parser.ParseMFTId(info.MFTId)
 	if err != nil || mft < firstUserMFTEntry || info.IsSlack {
 		return nil, false
@@ -252,6 +286,10 @@ func (v *Volume) newEntry(info *parser.FileInfo, parentPath string) (fs.Entry, b
 
 	// a directory's alternate data streams are files
 	if info.IsDir && attrType != attrTypeData {
+		if !ownSubfolders[mft] {
+			return nil, false
+		}
+
 		return &dirEntry{entry: e, path: path}, true
 	}
 
