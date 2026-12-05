@@ -177,3 +177,21 @@ func TestServerMaintenanceDisabledAfterFailure(t *testing.T) {
 
 	require.True(t, mm.nextMaintenanceTime().IsZero(), "a past failure backoff must not schedule disabled maintenance")
 }
+
+func TestMaintenanceOwnerWarning(t *testing.T) {
+	p := maintenance.DefaultParams()
+	p.Owner = "kopia@server"
+
+	require.Empty(t, maintenanceOwnerWarning(&p, "kopia@server"))
+
+	w := maintenanceOwnerWarning(&p, "kopia@images")
+	require.Contains(t, w, "owned by kopia@server")
+	require.Contains(t, w, "kopia maintenance set --owner=me")
+
+	p.Owner = ""
+	require.Contains(t, maintenanceOwnerWarning(&p, "kopia@images"), "owned by nobody")
+
+	// nothing is scheduled: nothing to warn about
+	p.QuickCycle.Enabled, p.FullCycle.Enabled = false, false
+	require.Empty(t, maintenanceOwnerWarning(&p, "kopia@images"))
+}

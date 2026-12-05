@@ -33,7 +33,7 @@ func handleListSnapshots(ctx context.Context, rc requestContext) (any, *apiError
 	manifests = snapshot.SortByTime(manifests, false)
 
 	if image.IsSourcePath(si.Path) {
-		image.FillBytesRead(ctx, rc.rep, manifests)
+		fillImageBytesRead(ctx, rc.srv, rc.rep, manifests)
 	}
 
 	resp := &serverapi.SnapshotsResponse{

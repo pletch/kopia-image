@@ -109,6 +109,8 @@ func handleImagesList(ctx context.Context, rc requestContext) (any, *apiError) {
 		LocalUsername: co.Username,
 	}
 
+	rc.srv.imageDetailsCache().keepOnly(ctx, all)
+
 	listing := listImages(ctx, rc.srv, rc.rep, mans, all)
 
 	for _, m := range mans {
@@ -366,10 +368,14 @@ func scheduleInstalled(host ImageHost) bool {
 // handleImagesDrivers lists the drivers that the images of each computer
 // store, which recovery media needs to restore it.
 func handleImagesDrivers(ctx context.Context, rc requestContext) (any, *apiError) {
-	inv, err := image.DriverInventory(ctx, rc.rep)
+	mans, err := image.ListSnapshots(ctx, rc.rep)
 	if err != nil {
 		return nil, internalServerError(err)
 	}
+
+	// the metadata of images comes from the image listing, which the server
+	// keeps, rather than from the repository on every request
+	inv := image.DriverInventoryOf(mans, imageMetadataOf(ctx, rc.srv, rc.rep, mans))
 
 	if inv == nil {
 		inv = []image.HostDrivers{}

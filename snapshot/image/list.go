@@ -127,13 +127,32 @@ func readRootJSON(ctx context.Context, rep repo.Repository, m *snapshot.Manifest
 // recorded in the manifest, from their image.json. Other snapshots, and
 // images whose metadata cannot be read, are left unchanged.
 func FillBytesRead(ctx context.Context, rep repo.Repository, mans []*snapshot.Manifest) {
+	FillBytesReadFrom(mans, func(m *snapshot.Manifest) *Metadata {
+		md, err := ReadMetadata(ctx, rep, m)
+		if err != nil {
+			return nil
+		}
+
+		return md
+	})
+}
+
+// NeedsBytesRead reports whether m is an image snapshot whose manifest does
+// not record ImageBytesRead, which FillBytesRead reads from its image.json.
+func NeedsBytesRead(m *snapshot.Manifest) bool {
+	return m != nil && m.ImageBytesRead == nil && m.Tags[TagKey] == TagValue
+}
+
+// FillBytesReadFrom is FillBytesRead with the metadata of each image from
+// metadata, nil where it is unknown.
+func FillBytesReadFrom(mans []*snapshot.Manifest, metadata func(m *snapshot.Manifest) *Metadata) {
 	for _, m := range mans {
-		if m == nil || m.ImageBytesRead != nil || m.Tags[TagKey] != TagValue {
+		if !NeedsBytesRead(m) {
 			continue
 		}
 
-		md, err := ReadMetadata(ctx, rep, m)
-		if err != nil {
+		md := metadata(m)
+		if md == nil {
 			continue
 		}
 

@@ -17,6 +17,7 @@ import (
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/require"
 
+	"github.com/kopia/kopia/fs"
 	"github.com/kopia/kopia/internal/acl"
 	"github.com/kopia/kopia/internal/auth"
 	"github.com/kopia/kopia/internal/passwordpersist"
@@ -378,4 +379,59 @@ func TestImageDetailsCache_survivesRestart(t *testing.T) {
 	c3.loadLocked(ctx)
 	require.Empty(t, c3.entries)
 	c3.mu.Unlock()
+}
+
+// Through a repository server, the size of an image whose manifest does not
+// record what was read comes from the server's image listing, and the
+// client reads no image files.
+func TestFillImageBytesRead_throughRepositoryServer(t *testing.T) {
+	ctx := testlogging.Context(t)
+	s := startListingTestServer(ctx, t)
+
+	pc, ui := s.open(ctx, t, "system", "pc")
+	m := createImageThrough(ctx, t, pc, 1)
+	require.NotNil(t, m.ImageBytesRead)
+
+	want := *m.ImageBytesRead
+
+	// as a manifest written before ImageBytesRead was recorded
+	old := *m
+	old.ImageBytesRead = nil
+
+	fillImageBytesRead(ctx, ui, pc, []*snapshot.Manifest{&old})
+	require.NotNil(t, old.ImageBytesRead)
+	require.Equal(t, want, *old.ImageBytesRead)
+
+	ui.imageDetails.mu.Lock()
+	require.Empty(t, ui.imageDetails.entries)
+	ui.imageDetails.mu.Unlock()
+
+	// a manifest that records it is left alone, and asks nothing
+	fillImageBytesRead(ctx, ui, &fakeRemoteListing{supported: true, err: errors.New("not asked")}, []*snapshot.Manifest{m})
+	require.Equal(t, want, *m.ImageBytesRead)
+}
+
+// The driver inventory takes the newest image with drivers of each computer.
+func TestDriverInventoryOf(t *testing.T) {
+	at := func(host string, minute int) *snapshot.Manifest {
+		return &snapshot.Manifest{
+			ID:        manifest.ID(host + string(rune('a'+minute))),
+			Source:    snapshot.SourceInfo{Host: host},
+			StartTime: fs.UTCTimestampFromTime(time.Date(2026, 12, 5, 10, minute, 0, 0, time.UTC)),
+		}
+	}
+
+	pcOld, pcNew, laptop := at("pc", 1), at("pc", 2), at("laptop", 1)
+
+	md := map[manifest.ID]*image.Metadata{
+		pcOld.ID:  {Drivers: []image.Driver{{INF: "old.inf"}}},
+		pcNew.ID:  {}, // no drivers: the older image's are listed
+		laptop.ID: {Drivers: []image.Driver{{INF: "net.inf"}}},
+	}
+
+	inv := image.DriverInventoryOf([]*snapshot.Manifest{pcOld, laptop, pcNew}, func(m *snapshot.Manifest) *image.Metadata { return md[m.ID] })
+	require.Len(t, inv, 2)
+	require.Equal(t, "laptop", inv[0].Host)
+	require.Equal(t, "pc", inv[1].Host)
+	require.Equal(t, pcOld.ID, inv[1].ImageID)
 }

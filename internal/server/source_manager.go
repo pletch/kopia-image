@@ -564,7 +564,11 @@ func (s *sourceManager) refreshStatus(ctx context.Context) {
 	// the UI shows an image's size as what was read, which older image
 	// manifests do not record; read it before taking the lock
 	if len(snaps) > 0 && image.IsSourcePath(s.src.Path) {
-		image.FillBytesRead(ctx, s.rep, snaps[:1])
+		if h, ok := s.server.(imageListingHost); ok {
+			fillImageBytesRead(ctx, h, s.rep, snaps[:1])
+		} else {
+			image.FillBytesRead(ctx, s.rep, snaps[:1])
+		}
 	}
 
 	s.sourceMutex.Lock()

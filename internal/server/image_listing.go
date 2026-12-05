@@ -64,12 +64,20 @@ func (l *imageListing) source(src snapshot.SourceInfo) *listedSource {
 	return nil
 }
 
+// imageListingHost is what working out an image listing needs of a server.
+type imageListingHost interface {
+	getOptions() *Options
+	imageSpaceCache() *imageSpaceCache
+	imageDetailsCache() *imageDetailsCache
+	imageBackgroundWork() *backgroundWork
+}
+
 // buildImageListing works out the listing of the images describe, reading
 // from rep what the server does not keep, with the space of their sources
-// calculated from all: every image of each of those sources. The space is
-// calculated in the background, from the server's repository; until it is,
-// the listing says so.
-func buildImageListing(ctx context.Context, srv serverInterface, rep repo.Repository, describe, all []*snapshot.Manifest) *imageListing {
+// calculated from all: every image of each of those sources; nil when the
+// space is not needed. The space is calculated in the background, from the
+// server's repository; until it is, the listing says so.
+func buildImageListing(ctx context.Context, srv imageListingHost, rep repo.Repository, describe, all []*snapshot.Manifest) *imageListing {
 	cfg := srv.getOptions().ConfigFile
 
 	srv.imageSpaceCache().setFile(func() string { return cacheFilePath(ctx, cfg, imageSpaceFileName) })
@@ -169,16 +177,45 @@ func fetchImageListing(ctx context.Context, rl repo.RemoteImageListing, mans []*
 }
 
 // listImages returns the listing of mans, which are among all, the images of
-// rep: from its repository server if it works it out, otherwise worked out
-// here.
-func listImages(ctx context.Context, srv serverInterface, rep repo.Repository, mans, all []*snapshot.Manifest) *imageListing {
+// rep (nil when the space is not needed): from its repository server if it
+// works it out, otherwise worked out here.
+func listImages(ctx context.Context, srv imageListingHost, rep repo.Repository, mans, all []*snapshot.Manifest) *imageListing {
 	if rl, ok := rep.(repo.RemoteImageListing); ok && rl.SupportsImageListing() {
 		return fetchImageListing(ctx, rl, mans)
 	}
 
-	srv.imageDetailsCache().keepOnly(ctx, all)
-
 	return buildImageListing(ctx, srv, rep, mans, all)
+}
+
+// imageMetadataOf returns the metadata of the images mans from the image
+// listing, which keeps it, rather than reading it from the repository each
+// time: nil for an image whose metadata cannot be read.
+func imageMetadataOf(ctx context.Context, srv imageListingHost, rep repo.Repository, mans []*snapshot.Manifest) func(m *snapshot.Manifest) *image.Metadata {
+	l := listImages(ctx, srv, rep, mans, nil)
+
+	return func(m *snapshot.Manifest) *image.Metadata {
+		if li := l.Images[m.ID]; li != nil {
+			return li.Metadata
+		}
+
+		return nil
+	}
+}
+
+// fillImageBytesRead is image.FillBytesRead with the metadata from the image
+// listing.
+func fillImageBytesRead(ctx context.Context, srv imageListingHost, rep repo.Repository, mans []*snapshot.Manifest) {
+	var need []*snapshot.Manifest
+
+	for _, m := range mans {
+		if image.NeedsBytesRead(m) {
+			need = append(need, m)
+		}
+	}
+
+	if len(need) > 0 {
+		image.FillBytesReadFrom(need, imageMetadataOf(ctx, srv, rep, need))
+	}
 }
 
 // ImageListing implements reposerver.ImageLister: the listing of the images

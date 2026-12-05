@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
@@ -30,6 +31,11 @@ type srvMaintenance struct {
 	cachedNextMaintenanceTime time.Time
 	//+checklocks:mu
 	nextMaintenanceNoEarlierThan time.Time
+
+	// ownerWarning is the last warning that another user owns maintenance,
+	// so that it is logged once rather than on every refresh.
+	//+checklocks:mu
+	ownerWarning string
 }
 
 type maintenanceManagerServerInterface interface {
@@ -80,6 +86,8 @@ func (s *srvMaintenance) refresh(ctx context.Context, notify bool) {
 		defer s.srv.refreshScheduler("maintenance schedule changed")
 	}
 
+	s.warnIfNotOwner(ctx)
+
 	// read the schedule without holding s.mu, which the scheduler needs while holding the server lock.
 	nmt, err := maintenance.TimeToAttemptNextMaintenance(ctx, s.dr)
 	if err != nil {
@@ -97,6 +105,50 @@ func (s *srvMaintenance) refresh(ctx context.Context, notify bool) {
 	}
 
 	s.cachedNextMaintenanceTime = nmt
+}
+
+// warnIfNotOwner logs, once for each owner, that maintenance is scheduled but
+// owned by another user, so this server does not run it. A repository that
+// was created on one computer and is then served by a repository server is
+// owned by the computer, which may no longer run maintenance: unused data
+// then stays in the repository for good.
+func (s *srvMaintenance) warnIfNotOwner(ctx context.Context) {
+	p, err := maintenance.GetParams(ctx, s.dr)
+	if err != nil {
+		return
+	}
+
+	w := maintenanceOwnerWarning(p, s.dr.ClientOptions().UsernameAtHost())
+
+	s.mu.Lock()
+	changed := w != s.ownerWarning
+	s.ownerWarning = w
+	s.mu.Unlock()
+
+	if changed && w != "" {
+		userLog(ctx).Warn(w)
+	}
+}
+
+// maintenanceOwnerWarning is the warning that maintenance is scheduled but
+// owned by another user than me, or "" when there is nothing to warn about.
+func maintenanceOwnerWarning(p *maintenance.Params, me string) string {
+	if !p.QuickCycle.Enabled && !p.FullCycle.Enabled {
+		return ""
+	}
+
+	if p.Owner == me {
+		return ""
+	}
+
+	owner := p.Owner
+	if owner == "" {
+		owner = "nobody"
+	}
+
+	return fmt.Sprintf("Maintenance of this repository is owned by %v, not %v, so this server does not run it. "+
+		"Unless %v runs maintenance, unused data is never removed. "+
+		"To have this server run it, run 'kopia maintenance set --owner=me' as %v.", owner, me, owner, me)
 }
 
 func (s *srvMaintenance) nextMaintenanceTime() time.Time {

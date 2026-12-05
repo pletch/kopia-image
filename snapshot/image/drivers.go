@@ -310,6 +310,21 @@ func DriverInventory(ctx context.Context, rep repo.Repository) ([]HostDrivers, e
 		return nil, err
 	}
 
+	return DriverInventoryOf(mans, func(m *snapshot.Manifest) *Metadata {
+		md, err := ReadMetadata(ctx, rep, m)
+		if err != nil {
+			return nil
+		}
+
+		return md
+	}), nil
+}
+
+// DriverInventoryOf is DriverInventory of the images mans, with the metadata
+// of each from metadata, nil where it is unknown: a server that keeps the
+// metadata of images answers without reading the repository.
+func DriverInventoryOf(mans []*snapshot.Manifest, metadata func(m *snapshot.Manifest) *Metadata) []HostDrivers {
+	mans = slices.Clone(mans)
 	slices.SortFunc(mans, func(a, b *snapshot.Manifest) int { return b.StartTime.ToTime().Compare(a.StartTime.ToTime()) })
 
 	var out []HostDrivers
@@ -319,8 +334,8 @@ func DriverInventory(ctx context.Context, rep repo.Repository) ([]HostDrivers, e
 			continue
 		}
 
-		md, err := ReadMetadata(ctx, rep, m)
-		if err != nil || len(md.Drivers) == 0 {
+		md := metadata(m)
+		if md == nil || len(md.Drivers) == 0 {
 			continue
 		}
 
@@ -329,5 +344,5 @@ func DriverInventory(ctx context.Context, rep repo.Repository) ([]HostDrivers, e
 
 	slices.SortFunc(out, func(a, b HostDrivers) int { return strings.Compare(strings.ToLower(a.Host), strings.ToLower(b.Host)) })
 
-	return out, nil
+	return out
 }
