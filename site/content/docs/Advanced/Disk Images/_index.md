@@ -14,7 +14,8 @@ the 1 MiB chunks the repository does not already have. A chunk is new when any
 of its bytes changed, so how much a nightly image uploads depends on how
 scattered the day's writes are: from a few gigabytes or less on a quiet
 computer to tens of gigabytes, before compression, on a busy one.
-`kopia image compare <old> <new>` shows where an image's new data comes from.
+`kopia image compare <old> <new>`, or Compare on the web UI's Disk Images page,
+shows where an image's new data comes from.
 Any image can be restored on its own; there are no incremental chains to break.
 
 Images made before kopia `0.23.1-wails.40` have 4 MiB chunks, which store an
@@ -198,6 +199,29 @@ kopia server acl add --user admin@server --access READ --target type=snapshot
 
 Or give it the records alone, with `--target type=image-run`. Without ACLs,
 each user sees only their own runs.
+
+`kopia image schedule install` also records the computer's schedule in the
+repository (manifest type `image-schedule`, one per computer, with the same
+access as its run records); pause, resume, update and remove keep it current,
+and each image run saves it again if it changed, so a schedule installed by an
+older kopia is recorded at its next image. From the images, the runs and the
+schedules, the web UI's Computers tab (`/api/v1/images/computers`) shows each
+computer's disks, when each was last imaged and is next due, and marks an
+image overdue when none started within 3 hours of the time its schedule set.
+Through a repository server, the server works this out for all of its clients,
+so every computer sees the same summary.
+
+### Comparing images on the server
+
+Compare on the Disk Images page measures, like `kopia image compare`, what
+changed between an image and an older image of the same disk: the chunks that
+hold new data, about how much of them changed, what smaller chunks would have
+stored, and, for NTFS volumes, the folders that caused it. A comparison reads a
+sample of the new chunks from both images, and the MFT of each NTFS volume.
+Through a repository server, the server compares the images, next to the
+storage, one comparison at a time, and keeps the newest 50 comparisons in its
+cache directory: anyone who asks for the same comparison gets it at once. The
+client needs read access to both images and to contents.
 
 A failed run also sends the repository's notifications (`kopia notification
 profile`), as other commands do when they fail; through a repository server,
