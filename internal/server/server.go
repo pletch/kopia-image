@@ -131,6 +131,9 @@ type Server struct {
 	// imageDetails keeps the layout and metadata of each image.
 	imageDetails imageDetailsCache
 
+	// imageCompares works out and keeps comparisons of images.
+	imageCompares imageCompareJobs
+
 	// imageListingRunner works out the image listing in the background.
 	imageListingRunner coalescedRunner
 
@@ -182,6 +185,8 @@ func (s *Server) SetupHTMLUIAPIHandlers(m *mux.Router) {
 	m.HandleFunc("/api/v1/images", s.handleUI(handleImagesList)).Methods(http.MethodGet)
 	m.HandleFunc("/api/v1/images/status", s.handleUI(handleImagesStatus)).Methods(http.MethodGet)
 	m.HandleFunc("/api/v1/images/runs", s.handleUI(handleImagesRuns)).Methods(http.MethodGet)
+	m.HandleFunc("/api/v1/images/computers", s.handleUI(handleImagesComputers)).Methods(http.MethodGet)
+	m.HandleFunc("/api/v1/images/compare", s.handleUI(handleImagesCompare)).Methods(http.MethodPost)
 	m.HandleFunc("/api/v1/images/disks", s.handleUI(handleImagesDisks)).Methods(http.MethodGet)
 	m.HandleFunc("/api/v1/images/drivers", s.handleUI(handleImagesDrivers)).Methods(http.MethodGet)
 	m.HandleFunc("/api/v1/images/files", s.handleUI(handleImageFiles)).Methods(http.MethodGet)
@@ -497,6 +502,10 @@ func (s *Server) imageSpaceCache() *imageSpaceCache {
 
 func (s *Server) imageDetailsCache() *imageDetailsCache {
 	return &s.imageDetails
+}
+
+func (s *Server) imageCompareJobs() *imageCompareJobs {
+	return &s.imageCompares
 }
 
 func (s *Server) imageBackgroundWork() *backgroundWork {

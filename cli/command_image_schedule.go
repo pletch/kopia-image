@@ -304,6 +304,8 @@ func (c *commandImageScheduleInstall) run(ctx context.Context, rep repo.Reposito
 		return err
 	}
 
+	c.recordSchedule(ctx, rep)
+
 	c.out.printStdout("The tasks run as SYSTEM, using the copy of kopia and the repository connection in %v.\n", c.loc.configDir)
 	c.out.printStdout("Run 'kopia image schedule install' again after upgrading kopia, so the tasks use the new version.\n")
 	c.out.printStdout("Create the first image now with 'kopia image schedule run', or interactively with 'kopia image create %v'.\n", strings.Join(volumes, " "))
@@ -495,6 +497,21 @@ func (c *commandImageScheduleInstall) writeSettings(rep repo.Repository, schedul
 	}
 
 	return schedule.WriteSettings(schedule.SettingsPath(c.loc.stateDir()), s) //nolint:wrapcheck
+}
+
+// recordSchedule records the schedule just installed in the repository, where
+// other computers and the repository server see when images are due.
+func (c *commandImageScheduleInstall) recordSchedule(ctx context.Context, rep repo.Repository) {
+	s, err := schedule.ReadSettings(schedule.SettingsPath(c.loc.stateDir()))
+	if err == nil {
+		err = repo.WriteSession(ctx, rep, repo.WriteSessionOptions{Purpose: "cli:image schedule record"}, func(ctx context.Context, w repo.RepositoryWriter) error {
+			return saveImageScheduleRecord(ctx, w, s)
+		})
+	}
+
+	if err != nil {
+		c.out.printStderr("Unable to record the image schedule in the repository, where other computers see it: %v\n", err)
+	}
 }
 
 // tasks builds the task definitions: one that creates the images of each
@@ -933,6 +950,9 @@ func (c *commandImageScheduleRemove) run(ctx context.Context) error {
 			c.out.printStdout("Removed %q.\n", c.loc.taskName(name))
 		}
 	}
+
+	// while the tasks' connection is still there
+	updateImageScheduleRecord(ctx, &c.loc, nil, &c.out)
 
 	if err := os.Remove(schedule.SettingsPath(c.loc.stateDir())); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return errors.Wrap(err, "unable to remove the image schedule settings")

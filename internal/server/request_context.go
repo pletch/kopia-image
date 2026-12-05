@@ -31,6 +31,7 @@ type serverInterface interface {
 	imageSpaceCache() *imageSpaceCache
 	imageDetailsCache() *imageDetailsCache
 	imageBackgroundWork() *backgroundWork
+	imageCompareJobs() *imageCompareJobs
 	getMountController(ctx context.Context, rep repo.Repository, oid object.ID, createIfNotFound bool, webdavURL string) (mount.Controller, error)
 	deleteMount(oid object.ID)
 	listMounts() map[object.ID]mount.Controller

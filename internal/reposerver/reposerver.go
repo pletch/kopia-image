@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -59,6 +60,23 @@ type ImageLister interface {
 	// authz may read, JSON-encoded.
 	ImageListing(ctx context.Context, authz auth.AuthorizationInfo, ids []manifest.ID) ([]byte, error)
 }
+
+// ImageService is implemented by a Provider that works out things about disk
+// images for all clients (CallImageServiceRequest), such as the comparison of
+// two images. The server tells clients the methods it answers.
+type ImageService interface {
+	// ImageServiceMethods lists the methods CallImageService answers.
+	ImageServiceMethods() []string
+
+	// CallImageService calls method with JSON-encoded args on behalf of a
+	// client with access authz, and returns the JSON-encoded result. The
+	// method checks the access it needs.
+	CallImageService(ctx context.Context, authz auth.AuthorizationInfo, method string, args []byte) ([]byte, error)
+}
+
+// ErrAccessDenied is returned by an ImageService method that the client's
+// access does not allow.
+var ErrAccessDenied = errors.New("access denied")
 
 // FlushObserver is implemented by a Provider that is told when a client's
 // writes were flushed, for example to work out what changed while the
@@ -337,6 +355,9 @@ func (s *Server) handleSessionRequest(ctx context.Context, dw repo.DirectReposit
 
 	case *grpcapi.SessionRequest_GetImageListing:
 		respond(s.handleGetImageListingRequest(ctx, authz, inner.GetImageListing))
+
+	case *grpcapi.SessionRequest_CallImageService:
+		respond(s.handleCallImageServiceRequest(ctx, authz, inner.CallImageService))
 
 	case *grpcapi.SessionRequest_InitializeSession:
 		respond(errorResponse(errors.New("InitializeSession must be the first request in a session")))
@@ -701,6 +722,41 @@ func (s *Server) answersImageListing() bool {
 	return ok
 }
 
+// imageServiceMethods lists the methods of CallImageServiceRequest the server
+// answers.
+func (s *Server) imageServiceMethods() []string {
+	if is, ok := s.provider.(ImageService); ok {
+		return is.ImageServiceMethods()
+	}
+
+	return nil
+}
+
+func (s *Server) handleCallImageServiceRequest(ctx context.Context, authz auth.AuthorizationInfo, req *grpcapi.CallImageServiceRequest) *grpcapi.SessionResponse {
+	ctx, span := tracer.Start(ctx, "GRPCSession.CallImageService")
+	defer span.End()
+
+	is, ok := s.provider.(ImageService)
+	if !ok || !slices.Contains(is.ImageServiceMethods(), req.GetMethod()) {
+		return errorResponse(errors.Errorf("unknown image service method %q", req.GetMethod()))
+	}
+
+	b, err := is.CallImageService(ctx, authz, req.GetMethod(), req.GetArgs())
+
+	switch {
+	case errors.Is(err, ErrAccessDenied):
+		return accessDeniedResponse()
+	case err != nil:
+		return errorResponse(err)
+	}
+
+	return &grpcapi.SessionResponse{
+		Response: &grpcapi.SessionResponse_CallImageService{
+			CallImageService: &grpcapi.CallImageServiceResponse{Result: b},
+		},
+	}
+}
+
 func (s *Server) handleGetImageListingRequest(ctx context.Context, authz auth.AuthorizationInfo, req *grpcapi.GetImageListingRequest) *grpcapi.SessionResponse {
 	ctx, span := tracer.Start(ctx, "GRPCSession.GetImageListing")
 	defer span.End()
@@ -810,6 +866,7 @@ func (s *Server) handleInitialSessionHandshake(srv grpcapi.KopiaRepository_Sessi
 					Splitter:                   dr.ObjectFormat().Splitter,
 					SupportsContentCompression: scc,
 					SupportsImageListing:       s.answersImageListing(),
+					ImageServices:              s.imageServiceMethods(),
 				},
 			},
 		},

@@ -59,7 +59,7 @@ func (c *commandImageSchedulePause) run(ctx context.Context) error {
 		return errors.New("images are not scheduled on this computer")
 	}
 
-	if err := c.recordPaused(); err != nil {
+	if err := c.recordPaused(ctx); err != nil {
 		return err
 	}
 
@@ -74,7 +74,7 @@ func (c *commandImageSchedulePause) run(ctx context.Context) error {
 
 // recordPaused records the state in the schedule settings, which the web UI
 // reads: Task Scheduler does not show the tasks of SYSTEM to other users.
-func (c *commandImageSchedulePause) recordPaused() error {
+func (c *commandImageSchedulePause) recordPaused(ctx context.Context) error {
 	path := schedule.SettingsPath(c.loc.stateDir())
 
 	s, err := schedule.ReadSettings(path)
@@ -89,5 +89,11 @@ func (c *commandImageSchedulePause) recordPaused() error {
 
 	s.Paused = !c.resume
 
-	return schedule.WriteSettings(path, s) //nolint:wrapcheck
+	if err := schedule.WriteSettings(path, s); err != nil {
+		return err //nolint:wrapcheck
+	}
+
+	updateImageScheduleRecord(ctx, &c.loc, s, &c.out)
+
+	return nil
 }

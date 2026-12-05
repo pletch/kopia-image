@@ -56,6 +56,10 @@ message RepositoryParameters {
 
   // supports_image_listing is set by a server that answers GetImageListingRequest.
   bool supports_image_listing = 5;
+
+  // image_services lists the methods of CallImageServiceRequest the server
+  // answers.
+  repeated string image_services = 6;
 }
 
 // InitializeSessionRequest must be sent by the client as the first request in a session.
@@ -198,6 +202,18 @@ message GetImageListingResponse {
   bytes listing = 1; // JSON-encoded
 }
 
+// CallImageServiceRequest asks the server for something it works out about
+// disk images for all clients, such as the comparison of two images or the
+// summary of the computers that create them.
+message CallImageServiceRequest {
+  string method = 1;
+  bytes args = 2; // JSON-encoded
+}
+
+message CallImageServiceResponse {
+  bytes result = 1; // JSON-encoded
+}
+
 message SessionRequest {
   int64 request_id = 1;
   map<string,string> trace_context = 2;
@@ -220,6 +236,7 @@ message SessionRequest {
     SendNotificationRequest send_notification = 21;
     GetCapacityRequest get_capacity = 22;
     GetImageListingRequest get_image_listing = 23;
+    CallImageServiceRequest call_image_service = 24;
   }
 }
 
@@ -244,6 +261,7 @@ message SessionResponse {
     SendNotificationResponse send_notification = 21;
     GetCapacityResponse get_capacity = 22;
     GetImageListingResponse get_image_listing = 23;
+    CallImageServiceResponse call_image_service = 24;
   }
 }
 

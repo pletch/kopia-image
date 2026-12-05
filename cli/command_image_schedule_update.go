@@ -104,6 +104,8 @@ func (c *commandImageScheduleUpdate) run(ctx context.Context) error {
 		return err //nolint:wrapcheck
 	}
 
+	updateImageScheduleRecord(ctx, &c.loc, s, &c.out)
+
 	c.out.printStdout("The scheduled image tasks now run kopia %v.\n", repo.BuildVersion)
 
 	return nil

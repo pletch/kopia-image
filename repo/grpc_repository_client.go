@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/url"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -362,6 +363,7 @@ type grpcRepositoryClient struct {
 
 	serverSupportsContentCompression bool
 	serverSupportsImageListing       bool
+	serverImageServices              []string
 	omgr                             *object.Manager
 
 	findManifestsPageSize int32
@@ -1106,6 +1108,36 @@ func (r *grpcInnerSession) imageListing(ctx context.Context, ids []manifest.ID) 
 }
 
 var _ RemoteImageListing = (*grpcRepositoryClient)(nil)
+
+// SupportsImageService implements RemoteImageService.
+func (r *grpcRepositoryClient) SupportsImageService(method string) bool {
+	return slices.Contains(r.serverImageServices, method)
+}
+
+// CallImageService implements RemoteImageService.
+func (r *grpcRepositoryClient) CallImageService(ctx context.Context, method string, args []byte) ([]byte, error) {
+	return maybeRetry(ctx, r, func(ctx context.Context, sess *grpcInnerSession) ([]byte, error) {
+		return sess.callImageService(ctx, method, args)
+	})
+}
+
+func (r *grpcInnerSession) callImageService(ctx context.Context, method string, args []byte) ([]byte, error) {
+	return sendAndReceive(ctx, r, &apipb.SessionRequest{
+		Request: &apipb.SessionRequest_CallImageService{
+			CallImageService: &apipb.CallImageServiceRequest{Method: method, Args: args},
+		},
+	}, func(resp *apipb.SessionResponse) ([]byte, error) {
+		switch rr := resp.GetResponse().(type) {
+		case *apipb.SessionResponse_CallImageService:
+			return rr.CallImageService.GetResult(), nil
+
+		default:
+			return nil, unhandledSessionResponse(resp)
+		}
+	})
+}
+
+var _ RemoteImageService = (*grpcRepositoryClient)(nil)
 
 func (r *grpcRepositoryClient) Time() time.Time {
 	return clock.Now()
@@ -1887,6 +1919,7 @@ func newGRPCAPIRepositoryForConnection(
 
 		rr.serverSupportsContentCompression = p.GetSupportsContentCompression()
 		rr.serverSupportsImageListing = p.GetSupportsImageListing()
+		rr.serverImageServices = p.GetImageServices()
 
 		rr.omgr, err = object.NewObjectManager(ctx, rr, rr.objectFormat, rr.metricsRegistry)
 		if err != nil {

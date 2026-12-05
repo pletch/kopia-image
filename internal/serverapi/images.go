@@ -8,6 +8,7 @@ import (
 	"github.com/kopia/kopia/snapshot"
 	"github.com/kopia/kopia/snapshot/image"
 	"github.com/kopia/kopia/snapshot/image/disksource"
+	"github.com/kopia/kopia/snapshot/image/imagecompare"
 	"github.com/kopia/kopia/snapshot/image/schedule"
 	"github.com/kopia/kopia/snapshot/snapshotrun"
 )
@@ -255,4 +256,114 @@ type SnapshotRun struct {
 type RunImageTaskResponse struct {
 	// Task is the full name of the task started.
 	Task string `json:"task"`
+}
+
+// ImageComputersResponse summarizes, for each computer whose images, image
+// runs or image schedule the server's connection may read, when its disks
+// were last imaged and whether an image is overdue. Through a repository
+// server that works it out, every client gets the same summary.
+type ImageComputersResponse struct {
+	Computers     []*ImageComputer `json:"computers"`
+	LocalHost     string           `json:"localHost"`
+	LocalUsername string           `json:"localUsername"`
+
+	// ServerTime is when the summary was worked out, by the clock of the
+	// server that worked it out.
+	ServerTime time.Time `json:"serverTime"`
+}
+
+// ImageComputer is the summary of the images of one computer and user.
+type ImageComputer struct {
+	Host string `json:"host"`
+	User string `json:"user"`
+
+	// Run is the image run going or the last one, nil when none is recorded.
+	Run *ImageRun `json:"run,omitempty"`
+
+	// Schedule is the image schedule the computer recorded, nil when it has
+	// none or did not record it.
+	Schedule *schedule.Record `json:"schedule,omitempty"`
+
+	// Disks are the computer's imaged disks, then the scheduled volumes
+	// that no image holds yet.
+	Disks []*ImageComputerDisk `json:"disks"`
+
+	// Overdue is set when an image of one of Disks is overdue.
+	Overdue bool `json:"overdue,omitempty"`
+}
+
+// ImageComputerDisk is the summary of the images of one disk.
+type ImageComputerDisk struct {
+	// Source is the disk's image source; nil for scheduled volumes that no
+	// image holds yet.
+	Source *snapshot.SourceInfo `json:"source,omitempty"`
+
+	// Volumes are the drive letters of the volumes of the latest image, or
+	// the scheduled volumes.
+	Volumes []string `json:"volumes"`
+
+	Images          int                    `json:"images"`
+	LatestImageID   manifest.ID            `json:"latestImageId,omitempty"`
+	LatestImageTime *time.Time             `json:"latestImageTime,omitempty"`
+	LatestBytesRead *int64                 `json:"latestBytesRead,omitempty"`
+	Description     string                 `json:"description,omitempty"`
+	Scheduled       *schedule.DiskSchedule `json:"scheduled,omitempty"`
+
+	// LastDue is when the schedule last wanted an image, as far as it
+	// matters for Overdue, and NextDue when it next does.
+	LastDue *time.Time `json:"lastDue,omitempty"`
+	NextDue *time.Time `json:"nextDue,omitempty"`
+
+	// Overdue is set when no image was created for LastDue.
+	Overdue bool `json:"overdue,omitempty"`
+}
+
+// ImageCompareRequest asks for the comparison of two images of a disk, which
+// the server works out in the background: it returns the comparison as far
+// as it got.
+type ImageCompareRequest struct {
+	Older manifest.ID `json:"older"`
+	Newer manifest.ID `json:"newer"`
+
+	// Sample is the number of new chunks compared, 0 for the default.
+	Sample int `json:"sample,omitempty"`
+
+	// Files attributes the changes of NTFS volumes to folders.
+	Files bool `json:"files,omitempty"`
+
+	// Start starts the comparison if it has not been worked out; without
+	// it, a comparison not worked out has the state "none".
+	Start bool `json:"start,omitempty"`
+}
+
+// Image comparison states.
+const (
+	ImageCompareNone    = "none"
+	ImageCompareQueued  = "queued"
+	ImageCompareRunning = "running"
+	ImageCompareDone    = "done"
+	ImageCompareFailed  = "failed"
+)
+
+// ImageCompareJob is the comparison of two images, as far as it got.
+type ImageCompareJob struct {
+	Older  manifest.ID `json:"older"`
+	Newer  manifest.ID `json:"newer"`
+	Sample int         `json:"sample"`
+	Files  bool        `json:"files"`
+
+	State string `json:"state"`
+
+	// Volume and Stage tell what a running comparison does, and Done of
+	// Total how far that got.
+	Volume string `json:"volume,omitempty"`
+	Stage  string `json:"stage,omitempty"`
+	Done   int64  `json:"done,omitempty"`
+	Total  int64  `json:"total,omitempty"`
+
+	StartedAt  *time.Time `json:"startedAt,omitempty"`
+	FinishedAt *time.Time `json:"finishedAt,omitempty"`
+
+	Error  string               `json:"error,omitempty"`
+	Result *imagecompare.Result `json:"result,omitempty"`
 }

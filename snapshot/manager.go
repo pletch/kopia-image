@@ -29,6 +29,11 @@ const ImageRunManifestType = "image-run"
 // snapshots.
 const SnapshotRunManifestType = "snapshot-run"
 
+// ImageScheduleManifestType is the value of the "type" label for the image
+// schedule of a computer, which carries the host and user labels of
+// snapshots. Repository servers allow access to it as to image run records.
+const ImageScheduleManifestType = "image-schedule"
+
 // Manifest labels identifying snapshots.
 const (
 	UsernameLabel = "username"

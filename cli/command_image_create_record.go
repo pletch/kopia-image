@@ -128,6 +128,8 @@ func (c *commandImageCreate) finishRun(ctx context.Context, rep repo.RepositoryW
 	// the outcome is recorded also when the run was canceled
 	ctx = context.WithoutCancel(ctx)
 
+	c.syncImageScheduleRecord(ctx, rep)
+
 	r := disksource.NewEndedRecord(imageRunSource(rep), clock.Now(), s, c.logTail.Lines())
 
 	if err := saveImageRunRecord(ctx, rep, r); err != nil {

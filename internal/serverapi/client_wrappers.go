@@ -270,6 +270,27 @@ func ImageRuns(ctx context.Context, c *apiclient.KopiaAPIClient) (*ImageRunsResp
 	return resp, nil
 }
 
+// ImageComputers summarizes the computers that create images.
+func ImageComputers(ctx context.Context, c *apiclient.KopiaAPIClient) (*ImageComputersResponse, error) {
+	resp := &ImageComputersResponse{}
+	if err := c.Get(ctx, "images/computers", nil, resp); err != nil {
+		return nil, errors.Wrap(err, "ImageComputers")
+	}
+
+	return resp, nil
+}
+
+// ImageCompare returns the comparison of two images as far as it got,
+// starting it when req asks.
+func ImageCompare(ctx context.Context, c *apiclient.KopiaAPIClient, req *ImageCompareRequest) (*ImageCompareJob, error) {
+	resp := &ImageCompareJob{}
+	if err := c.Post(ctx, "images/compare", req, resp); err != nil {
+		return nil, errors.Wrap(err, "ImageCompare")
+	}
+
+	return resp, nil
+}
+
 // SnapshotRuns lists the folder snapshot runs going and the last run of each
 // folder.
 func SnapshotRuns(ctx context.Context, c *apiclient.KopiaAPIClient) (*SnapshotRunsResponse, error) {

@@ -165,9 +165,9 @@ func (a aclEntriesAuthorizer) ManifestAccessLevel(labels map[string]string) Acce
 	level := acl.EffectivePermissions(a.username, a.hostname, labels, a.entries)
 
 	switch labels[manifest.TypeLabelKey] {
-	case snapshot.ImageRunManifestType, snapshot.SnapshotRunManifestType:
-		// the snapshots the record tells of: an image run's are those of a
-		// host and user, a folder's those of its path
+	case snapshot.ImageRunManifestType, snapshot.SnapshotRunManifestType, snapshot.ImageScheduleManifestType:
+		// the snapshots the record tells of: an image run's or schedule's
+		// are those of a host and user, a folder's those of its path
 		snapshots := map[string]string{
 			manifest.TypeLabelKey:  snapshot.ManifestType,
 			snapshot.HostnameLabel: labels[snapshot.HostnameLabel],
