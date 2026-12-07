@@ -24,6 +24,9 @@ import (
 type committedManifestManager struct {
 	b contentManager
 
+	// contents is shared with the other managers of the repository
+	contents *ContentCache
+
 	debugID string // +checklocksignore
 
 	cmmu sync.Mutex
@@ -125,6 +128,9 @@ func (m *committedManifestManager) writeEntriesLocked(ctx context.Context, entri
 		return nil, errors.Wrap(err, "unable to write content")
 	}
 
+	// the other managers of the repository load it once it is committed
+	m.contents.put(contentID, man)
+
 	for _, e := range entries {
 		m.committedEntries[e.ID] = e
 	}
@@ -150,6 +156,14 @@ func (m *committedManifestManager) loadCommittedContentsLocked(ctx context.Conte
 			Range:    index.PrefixRange(ContentPrefix),
 			Parallel: manifestLoadParallelism,
 		}, func(ci content.Info) error {
+			if man, ok := m.contents.get(ci.ContentID); ok {
+				mu.Lock()
+				manifests[ci.ContentID] = man
+				mu.Unlock()
+
+				return nil
+			}
+
 			man, err := loadManifestContent(ctx, m.b, ci.ContentID)
 			if err != nil {
 				// this can be used to allow corrupted repositories to still open and see the
@@ -162,6 +176,8 @@ func (m *committedManifestManager) loadCommittedContentsLocked(ctx context.Conte
 
 				return err
 			}
+
+			m.contents.put(ci.ContentID, man)
 
 			mu.Lock()
 
@@ -183,6 +199,8 @@ func (m *committedManifestManager) loadCommittedContentsLocked(ctx context.Conte
 
 		return errors.Wrap(err, "unable to load manifest contents")
 	}
+
+	m.contents.retainOnly(manifests)
 
 	m.loadManifestContentsLocked(manifests)
 
@@ -367,7 +385,7 @@ func loadManifestContent(ctx context.Context, b contentManager, contentID conten
 	return man, errors.Wrapf(err, "unable to parse manifest %q", contentID)
 }
 
-func newCommittedManager(b contentManager, autoCompactionThreshold int) *committedManifestManager {
+func newCommittedManager(b contentManager, contents *ContentCache, autoCompactionThreshold int) *committedManifestManager {
 	debugID := ""
 	if envflag.Bool("KOPIA_DEBUG_MANIFEST_MANAGER") {
 		debugID = fmt.Sprintf("%x", rand.Int63()) //nolint:gosec
@@ -375,6 +393,7 @@ func newCommittedManager(b contentManager, autoCompactionThreshold int) *committ
 
 	return &committedManifestManager{
 		b:                       b,
+		contents:                contents,
 		debugID:                 debugID,
 		committedEntries:        map[ID]*manifestEntry{},
 		committedContentIDs:     map[content.ID]struct{}{},

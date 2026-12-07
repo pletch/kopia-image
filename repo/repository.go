@@ -114,6 +114,11 @@ type immutableDirectRepositoryParameters struct {
 	beforeFlush     []RepositoryWriterCallback
 	logManager      *repodiag.LogManager
 
+	// manifestContents is shared by the manifest managers of the repository
+	// and of all its writers, which the repository server opens one of for
+	// each client connection.
+	manifestContents *manifest.ContentCache
+
 	*refCountedCloser
 }
 
@@ -307,7 +312,8 @@ func (r *directRepository) NewDirectWriter(ctx context.Context, opt WriteSession
 	}, writeManagerID)
 
 	mmgr, err := manifest.NewManager(ctx, cmgr, manifest.ManagerOptions{
-		TimeNow: r.timeNow,
+		TimeNow:      r.timeNow,
+		ContentCache: r.manifestContents,
 	}, r.metricsRegistry)
 	if err != nil {
 		return nil, nil, errors.Wrap(err, "error creating manifest manager")

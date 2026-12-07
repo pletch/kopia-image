@@ -470,7 +470,12 @@ func openWithConfig(ctx context.Context, st blob.Storage, cliOpts ClientOptions,
 		return nil, errors.Wrap(ferr, "unable to open object manager")
 	}
 
-	manifests, ferr := manifest.NewManager(ctx, cm, manifest.ManagerOptions{TimeNow: cmOpts.TimeNow}, mr)
+	manifestContents := manifest.NewContentCache()
+
+	manifests, ferr := manifest.NewManager(ctx, cm, manifest.ManagerOptions{
+		TimeNow:      cmOpts.TimeNow,
+		ContentCache: manifestContents,
+	}, mr)
 	if ferr != nil {
 		return nil, errors.Wrap(ferr, "unable to open manifests")
 	}
@@ -487,6 +492,7 @@ func openWithConfig(ctx context.Context, st blob.Storage, cliOpts ClientOptions,
 		omgr:             om,
 		blobs:            st,
 		mmgr:             manifests,
+		manifestContents: manifestContents,
 		sm:               scm,
 		cachingOptions:   *cacheOpts,
 		fmgr:             fmgr,

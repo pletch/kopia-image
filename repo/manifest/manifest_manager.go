@@ -277,6 +277,11 @@ func IDsFromStrings(input []string) []ID {
 type ManagerOptions struct {
 	TimeNow                 func() time.Time // Time provider
 	AutoCompactionThreshold int
+
+	// ContentCache, when set, is shared with the repository's other
+	// managers, so that a manifest content is read and decoded once for all
+	// of them. A new manager has its own otherwise.
+	ContentCache *ContentCache
 }
 
 // NewManager returns new manifest manager for the provided content manager.
@@ -293,11 +298,16 @@ func NewManager(_ context.Context, b contentManager, options ManagerOptions, mr 
 		autoCompactionThreshold = autoCompactionContentCountDefault
 	}
 
+	contents := options.ContentCache
+	if contents == nil {
+		contents = NewContentCache()
+	}
+
 	m := &Manager{
 		b:              b,
 		pendingEntries: map[ID]*manifestEntry{},
 		timeNow:        timeNow,
-		committed:      newCommittedManager(b, autoCompactionThreshold),
+		committed:      newCommittedManager(b, contents, autoCompactionThreshold),
 	}
 
 	return m, nil
