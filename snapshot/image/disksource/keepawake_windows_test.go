@@ -18,6 +18,22 @@ import (
 func holdsSystemRequest(t *testing.T) bool {
 	t.Helper()
 
+	return holdsRequest(t, "SYSTEM:", "AWAYMODE:")
+}
+
+// holdsExecutionRequest reports whether this process is listed among those
+// that ask to keep running, also in modern standby.
+func holdsExecutionRequest(t *testing.T) bool {
+	t.Helper()
+
+	return holdsRequest(t, "EXECUTION:", "PERFBOOST:")
+}
+
+// holdsRequest reports whether this process is listed in the section of
+// "powercfg /requests" that starts with section and ends with next.
+func holdsRequest(t *testing.T, section, next string) bool {
+	t.Helper()
+
 	out, err := exec.CommandContext(t.Context(), "powercfg", "/requests").CombinedOutput()
 	if err != nil {
 		t.Skipf("powercfg /requests needs an administrator: %v: %s", err, out)
@@ -26,11 +42,10 @@ func holdsSystemRequest(t *testing.T) bool {
 	exe, err := os.Executable()
 	require.NoError(t, err)
 
-	// the SYSTEM section lists the processes that keep the system awake
-	_, system, _ := strings.Cut(string(out), "SYSTEM:")
-	system, _, _ = strings.Cut(system, "AWAYMODE:")
+	_, list, _ := strings.Cut(string(out), section)
+	list, _, _ = strings.Cut(list, next)
 
-	return strings.Contains(strings.ToLower(system), strings.ToLower(filepath.Base(exe)))
+	return strings.Contains(strings.ToLower(list), strings.ToLower(filepath.Base(exe)))
 }
 
 // KeepAwake keeps the computer from idle sleep while held, also when holds
@@ -38,11 +53,12 @@ func holdsSystemRequest(t *testing.T) bool {
 func TestKeepAwake(t *testing.T) {
 	require.False(t, holdsSystemRequest(t))
 
-	run := disksource.KeepAwake()
+	run := disksource.KeepAwake(nil)
 
 	require.True(t, holdsSystemRequest(t))
+	require.True(t, holdsExecutionRequest(t), "a modern standby laptop must keep running the image")
 
-	attempt := disksource.KeepAwake()
+	attempt := disksource.KeepAwake(nil)
 
 	require.True(t, holdsSystemRequest(t))
 
@@ -52,4 +68,5 @@ func TestKeepAwake(t *testing.T) {
 
 	require.NoError(t, run())
 	require.False(t, holdsSystemRequest(t))
+	require.False(t, holdsExecutionRequest(t))
 }

@@ -8,7 +8,6 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -25,9 +24,6 @@ import (
 )
 
 const (
-	esContinuous     = 0x80000000
-	esSystemRequired = 0x00000001
-
 	vssErrorInProgress = 9
 	vssRetryBaseDelay  = 5 * time.Second
 
@@ -35,8 +31,6 @@ const (
 
 	volumeNameBufLen = windows.MAX_PATH
 )
-
-var procSetThreadExecutionState = windows.NewLazySystemDLL("kernel32.dll").NewProc("SetThreadExecutionState")
 
 // DefaultStatePath returns the path of the shadow copy state file under
 // ProgramData, shared by every account that runs kopia image, including SYSTEM.
@@ -97,7 +91,8 @@ func Acquire(statePath string, logf func(string, ...any)) (*Guard, error) {
 		}
 	}
 
-	g.closers = append(g.closers, KeepAwake())
+	// the run holds its own, which reports; this one only overlaps it
+	g.closers = append(g.closers, KeepAwake(nil))
 
 	return g, nil
 }
@@ -151,36 +146,6 @@ func findShadowCopy(id string) (*vss.ShadowCopy, error) {
 	}
 
 	return nil, nil //nolint:nilnil
-}
-
-// KeepAwake prevents idle sleep until the returned function is called; a
-// closed laptop lid or a chosen Sleep still suspends the computer. The
-// execution state belongs to a thread, so it is set and cleared on a
-// goroutine locked to its OS thread, and calls may overlap. It is best
-// effort.
-func KeepAwake() func() error {
-	stop := make(chan struct{})
-	done := make(chan struct{})
-
-	go func() {
-		runtime.LockOSThread()
-
-		defer runtime.UnlockOSThread()
-		defer close(done)
-
-		procSetThreadExecutionState.Call(esContinuous | esSystemRequired) //nolint:errcheck
-
-		<-stop
-
-		procSetThreadExecutionState.Call(esContinuous) //nolint:errcheck
-	}()
-
-	return func() error {
-		close(stop)
-		<-done
-
-		return nil
-	}
 }
 
 // DisksForVolumes returns the physical disks that hold the given volumes

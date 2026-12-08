@@ -15,7 +15,7 @@ func PrepareStateDir(string) error {
 }
 
 // KeepAwake does nothing on this platform.
-func KeepAwake() func() error {
+func KeepAwake(func(string, ...any)) func() error {
 	return func() error { return nil }
 }
 
