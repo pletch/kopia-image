@@ -436,6 +436,20 @@ type grpcInnerSession struct {
 	// this session; flush responses report the session's running totals.
 	newBytes    atomic.Int64
 	packedBytes atomic.Int64
+
+	// broken is set once the session's stream can no longer be used: its read
+	// loop ended or a send failed.
+	broken atomic.Bool
+
+	// mutations tracks the session's changes to the repository and whether
+	// they are flushed.
+	mutations sessionMutations
+}
+
+// replaceable tells whether a broken session can be replaced by a new one
+// without losing changes: nothing it sent is waiting for a flush.
+func (r *grpcInnerSession) replaceable() bool {
+	return r.broken.Load() && r.mutations.allFlushed()
 }
 
 type sessionRequestRoute struct {
@@ -653,8 +667,11 @@ func (r *grpcInnerSession) readLoop(ctx context.Context) {
 	msg, err := r.cli.Recv()
 
 	for ; err == nil; msg, err = r.cli.Recv() {
+		r.mutations.markAnswered(msg.GetRequestId())
 		r.router.routeIncomingResponse(msg)
 	}
+
+	r.broken.Store(true)
 
 	log(ctx).Debugf("GRPC stream read loop terminated with %v", err)
 
@@ -693,9 +710,16 @@ func (r *grpcInnerSession) sendRequest(ctx context.Context, req *apipb.SessionRe
 		tc.Inject(ctx, propagation.MapCarrier(req.GetTraceContext()))
 	}
 
+	if isMutation(req) {
+		// counted before it is sent: a send that fails may still have reached
+		// the server.
+		r.mutations.markSent(rid)
+	}
+
 	// try sending the request and if unable to do so, stuff an error response to the channel
 	// to simplify client code.
 	if err := r.cli.Send(req); err != nil {
+		r.broken.Store(true)
 		r.router.reportRequestBroken(rid, err)
 	}
 
@@ -901,7 +925,7 @@ func decodeManifestEntryMetadata(md *apipb.ManifestEntryMetadata) *manifest.Entr
 }
 
 func (r *grpcRepositoryClient) PutManifest(ctx context.Context, labels map[string]string, payload any) (manifest.ID, error) {
-	return inSessionWithoutRetry(ctx, r, func(ctx context.Context, sess *grpcInnerSession) (manifest.ID, error) {
+	return inSessionWithReconnect(ctx, r, func(ctx context.Context, sess *grpcInnerSession) (manifest.ID, error) {
 		return sess.PutManifest(ctx, labels, payload)
 	})
 }
@@ -1207,8 +1231,14 @@ func (r *grpcRepositoryClient) Flush(ctx context.Context) error {
 		return errors.Wrap(err, "before flush")
 	}
 
-	if _, err := inSessionWithoutRetry(ctx, r, func(ctx context.Context, sess *grpcInnerSession) (bool, error) {
+	if _, err := inSessionWithReconnect(ctx, r, func(ctx context.Context, sess *grpcInnerSession) (bool, error) {
+		mark, covers := sess.mutations.flushStarting()
+
 		resp, err := sess.Flush(ctx)
+		if err == nil && covers {
+			sess.mutations.flushSucceeded(mark)
+		}
+
 		if err == nil && resp.PackedBytes != nil && resp.NewBytes != nil {
 			// Swap makes concurrent flushes add up to the session's totals
 			// whichever response arrives last.
@@ -1278,7 +1308,7 @@ func (r *grpcRepositoryClient) ConcatenateObjects(ctx context.Context, objectIDs
 // the grpcRepositoryClient is configured.
 func maybeRetry[T any](ctx context.Context, r *grpcRepositoryClient, attempt func(ctx context.Context, sess *grpcInnerSession) (T, error)) (T, error) {
 	if !r.transparentRetries {
-		return inSessionWithoutRetry(ctx, r, attempt)
+		return inSessionWithReconnect(ctx, r, attempt)
 	}
 
 	return doRetry(ctx, r, attempt)
@@ -1313,6 +1343,27 @@ func inSessionWithoutRetry[T any](ctx context.Context, r *grpcRepositoryClient, 
 	}
 
 	return attempt(ctx, sess)
+}
+
+// inSessionWithReconnect executes the provided callback in the client's session. When the
+// callback fails because the session broke, and the session had nothing waiting for a flush,
+// it is run once more in a new session. A request that changes the repository is not run
+// again: once sent, it is waiting for a flush itself.
+func inSessionWithReconnect[T any](ctx context.Context, r *grpcRepositoryClient, attempt func(ctx context.Context, sess *grpcInnerSession) (T, error)) (T, error) {
+	var used *grpcInnerSession
+
+	v, err := inSessionWithoutRetry(ctx, r, func(ctx context.Context, sess *grpcInnerSession) (T, error) {
+		used = sess
+		return attempt(ctx, sess)
+	})
+
+	if err == nil || used == nil || !errors.Is(err, io.EOF) || !used.replaceable() || ctx.Err() != nil {
+		return v, err
+	}
+
+	log(ctx).Debugf("GRPC session broke with nothing to flush, retrying in a new session (purpose=%v): %v", r.opt.Purpose, err)
+
+	return inSessionWithoutRetry(ctx, r, attempt)
 }
 
 func (r *grpcRepositoryClient) ContentInfo(ctx context.Context, contentID content.ID) (content.Info, error) {
@@ -1699,7 +1750,17 @@ func (r *grpcRepositoryClient) getOrEstablishInnerSession(ctx context.Context) (
 	defer r.innerSessionMutex.Unlock()
 
 	if r.innerSession != nil {
-		return r.innerSession, nil
+		// A broken session is replaced when that loses nothing. One with
+		// changes waiting for a flush is kept, so that the next flush fails
+		// instead of reporting changes the server may have dropped as saved.
+		if !r.innerSession.broken.Load() || (!r.transparentRetries && !r.innerSession.mutations.allFlushed()) {
+			return r.innerSession, nil
+		}
+
+		log(ctx).Debugf("replacing broken GRPC streaming session (purpose=%v)", r.opt.Purpose)
+
+		r.innerSession.shutdown()
+		r.innerSession = nil
 	}
 
 	log(ctx).Debugf("establishing new GRPC streaming session (purpose=%v)", r.opt.Purpose)

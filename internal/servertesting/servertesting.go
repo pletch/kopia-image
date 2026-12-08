@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
@@ -60,6 +61,10 @@ type StartServerOptions struct {
 
 	// SessionAuthRecheckInterval is server.Options.SessionAuthRecheckInterval.
 	SessionAuthRecheckInterval time.Duration
+
+	// HTTP2 is the test HTTP server's HTTP/2 configuration, such as to ping
+	// idle connections the way kopia server does.
+	HTTP2 *http.HTTP2Config
 }
 
 // StartServer starts a test server and returns APIServerInfo.
@@ -144,6 +149,8 @@ func StartServerWithHTTPServer(ctx context.Context, t *testing.T, env *repotesti
 	s.ServeStaticFiles(m, server.AssetFile())
 
 	hs := httptest.NewUnstartedServer(s.GRPCRouterHandler(m))
+	hs.Config.HTTP2 = opts.HTTP2
+
 	if opts.TLS {
 		hs.EnableHTTP2 = true
 		hs.StartTLS()
