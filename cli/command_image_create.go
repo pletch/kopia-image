@@ -538,6 +538,16 @@ func (c *commandImageCreate) imageDisk(ctx context.Context, rep repo.RepositoryW
 		return nil, nil, errors.Wrap(err, "invalid disk GUID")
 	}
 
+	// The policy is read before the shadow copy is taken and the disk is
+	// scanned, which can take an hour: a repository that cannot be reached
+	// then ends the attempt at once instead of after the scan.
+	src := snapshot.SourceInfo{Host: rep.ClientOptions().Hostname, UserName: rep.ClientOptions().Username, Path: sourcePath}
+
+	pol, def, _, err := policy.GetEffectivePolicy(ctx, rep, src)
+	if err != nil {
+		return nil, nil, errors.Wrapf(err, "unable to get the policy of %v", src)
+	}
+
 	session, err := disksource.OpenSession(ctx, plan, state, disksource.SessionOptions{
 		ExcludeKopiaCaches:        c.excludeCaches,
 		ExcludeFilesNotToSnapshot: c.excludeFNTS,
@@ -560,13 +570,6 @@ func (c *commandImageCreate) imageDisk(ctx context.Context, rep repo.RepositoryW
 	if c.dryRun {
 		c.printDryRun(plan, session)
 		return nil, nil, nil
-	}
-
-	src := snapshot.SourceInfo{Host: rep.ClientOptions().Hostname, UserName: rep.ClientOptions().Username, Path: sourcePath}
-
-	pol, def, _, err := policy.GetEffectivePolicy(ctx, rep, src)
-	if err != nil {
-		return nil, nil, errors.Wrapf(err, "unable to get the policy of %v", src)
 	}
 
 	chunkSize := image.ChunkSizes[c.chunkSize]
