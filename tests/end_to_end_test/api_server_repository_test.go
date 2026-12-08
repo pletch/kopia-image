@@ -199,9 +199,10 @@ func testAPIServerRepository(t *testing.T, allowRepositoryUsers bool) {
 		verifyFindManifestCount(ctx, t, rep, pageSize, someLabels, 5)
 	}
 
-	// the same method on a GRPC write session should fail because the stream was broken.
+	// a GRPC write session whose stream broke carries on in a new session too,
+	// because it had written nothing that was waiting for a flush.
 	_, err = writeSess.FindManifests(ctx, someLabels)
-	require.Error(t, err)
+	require.NoError(t, err)
 
 	runner2 := testenv.NewInProcRunner(t)
 	e2 := testenv.NewCLITest(t, testenv.RepoFormatNotImportant, runner2)
