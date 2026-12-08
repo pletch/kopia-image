@@ -80,6 +80,16 @@ func StartServerContext(ctx context.Context, t *testing.T, env *repotesting.Envi
 func StartServerContextWithOptions(ctx context.Context, t *testing.T, env *repotesting.Environment, opts StartServerOptions) *repo.APIServerInfo {
 	t.Helper()
 
+	asi, _ := StartServerWithHTTPServer(ctx, t, env, opts)
+
+	return asi
+}
+
+// StartServerWithHTTPServer starts a test server like StartServerContextWithOptions and also returns
+// the underlying HTTP server, so tests can drop client connections.
+func StartServerWithHTTPServer(ctx context.Context, t *testing.T, env *repotesting.Environment, opts StartServerOptions) (*repo.APIServerInfo, *httptest.Server) {
+	t.Helper()
+
 	authorizer := opts.Authorizer
 	if authorizer == nil {
 		authorizer = auth.LegacyAuthorizer()
@@ -147,7 +157,7 @@ func StartServerContextWithOptions(ctx context.Context, t *testing.T, env *repot
 
 	t.Cleanup(hs.Close)
 
-	return asi
+	return asi, hs
 }
 
 // ConnectAndOpenAPIServer creates temporary config file and to and opens API server for testing.

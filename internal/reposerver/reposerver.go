@@ -229,8 +229,21 @@ func (s *Server) Session(srv grpcapi.KopiaRepository_SessionServer) error {
 		return err
 	}
 
-	//nolint:wrapcheck
-	return repo.DirectWriteSession(ctx, dr, opt, func(ctx context.Context, dw repo.DirectRepositoryWriter) error {
+	streamCtx := ctx
+
+	// The stream context is canceled as soon as the client disconnects, but the
+	// write session is flushed after that. Flushing with a canceled context fails
+	// and drops every content and manifest the client wrote, and was told were
+	// written, since its last flush. So the session is flushed with a context
+	// that the end of the stream does not cancel.
+	err = repo.DirectWriteSession(context.WithoutCancel(ctx), dr, opt, func(writerCtx context.Context, dw repo.DirectRepositoryWriter) error {
+		// request handlers are still canceled when the stream ends.
+		ctx, cancel := context.WithCancel(writerCtx)
+		defer cancel()
+
+		stopCancelOnStreamEnd := context.AfterFunc(streamCtx, cancel)
+		defer stopCancelOnStreamEnd()
+
 		// channel to which workers will be sending errors, only holds 1 slot and sends are non-blocking.
 		lastErr := make(chan error, 1)
 
@@ -278,10 +291,7 @@ func (s *Server) Session(srv grpcapi.KopiaRepository_SessionServer) error {
 				return errors.Wrap(err, "unable to acquire semaphore")
 			}
 
-			handlers.Add(1)
-
-			go func() {
-				defer handlers.Done()
+			handlers.Go(func() {
 				defer sessionSem.Release(1)
 				defer s.sem.Release(1)
 
@@ -293,13 +303,20 @@ func (s *Server) Session(srv grpcapi.KopiaRepository_SessionServer) error {
 						}
 					}
 				})
-			}()
+			})
 		}
 
 		handlers.Wait()
 
 		return nil
 	})
+	if err != nil && streamCtx.Err() != nil {
+		// the client is gone and will never see this error.
+		userLog(ctx).Errorf("error finishing session for user %q from %v: %v", usernameAtHostname, p.Addr, err)
+	}
+
+	//nolint:wrapcheck
+	return err
 }
 
 var tracer = otel.Tracer("kopia/grpc")
