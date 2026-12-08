@@ -34,7 +34,7 @@ func ReadTwice[T any](ctx context.Context, attempts int, open func() (io.ReadClo
 			return zero, errors.Wrap(err, "read canceled")
 		}
 
-		first, err := hashSource(open, func(r io.Reader) error {
+		first, err := hashSource(ctx, open, func(r io.Reader) error {
 			_, err := io.Copy(io.Discard, r)
 			return errors.Wrap(err, "first read")
 		})
@@ -44,7 +44,7 @@ func ReadTwice[T any](ctx context.Context, attempts int, open func() (io.ReadClo
 
 		var result T
 
-		second, err := hashSource(open, func(r io.Reader) error {
+		second, err := hashSource(ctx, open, func(r io.Reader) error {
 			v, err := consume(r)
 			if err != nil {
 				return err
@@ -68,7 +68,7 @@ func ReadTwice[T any](ctx context.Context, attempts int, open func() (io.ReadClo
 	return zero, ErrUnstableSource
 }
 
-func hashSource(open func() (io.ReadCloser, error), read func(io.Reader) error) (digest []byte, err error) {
+func hashSource(ctx context.Context, open func() (io.ReadCloser, error), read func(io.Reader) error) (digest []byte, err error) {
 	rc, err := open()
 	if err != nil {
 		return nil, errors.Wrap(err, "unable to open source")
@@ -80,9 +80,23 @@ func hashSource(open func() (io.ReadCloser, error), read func(io.Reader) error) 
 
 	h := sha256.New()
 
-	if err := read(io.TeeReader(rc, h)); err != nil {
+	if err := read(io.TeeReader(ctxReader{ctx, rc}, h)); err != nil {
 		return nil, err
 	}
 
 	return h.Sum(nil), nil
+}
+
+// ctxReader stops reading once ctx is canceled.
+type ctxReader struct {
+	ctx context.Context //nolint:containedctx
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, errors.Wrap(err, "read canceled")
+	}
+
+	return c.r.Read(p) //nolint:wrapcheck
 }

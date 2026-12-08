@@ -10,13 +10,17 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/require"
 
 	"github.com/kopia/kopia/fs"
+	"github.com/kopia/kopia/internal/clock"
 	"github.com/kopia/kopia/internal/repotesting"
+	"github.com/kopia/kopia/repo"
 	"github.com/kopia/kopia/repo/object"
 	"github.com/kopia/kopia/snapshot"
 	"github.com/kopia/kopia/snapshot/snapshotfs"
@@ -482,4 +486,81 @@ func TestCreate_reportsProgress(t *testing.T) {
 	require.Equal(t, 2, s.Volumes)
 	require.Equal(t, 2, s.Volume)
 	require.NotEmpty(t, s.VolumeName)
+}
+
+// flushFailingWriter fails every flush after the first okFlushes, as a
+// connection to a repository server that was lost with writes not yet flushed.
+type flushFailingWriter struct {
+	repo.RepositoryWriter
+
+	okFlushes int32
+	flushes   *atomic.Int32
+	err       error
+}
+
+func (w flushFailingWriter) Flush(ctx context.Context) error {
+	if w.flushes.Add(1) <= w.okFlushes {
+		return w.RepositoryWriter.Flush(ctx) //nolint:wrapcheck
+	}
+
+	return w.err
+}
+
+// slowReader returns random data slowly, as a large disk.
+type slowReader struct{ r *rand.Rand }
+
+func (s slowReader) Read(p []byte) (int, error) {
+	time.Sleep(time.Millisecond)
+
+	for i := range p {
+		p[i] = byte(s.r.Uint32())
+	}
+
+	return len(p), nil
+}
+
+// A failed periodic flush stops the run at once, rather than after reading
+// the rest of the disk into a repository that no longer saves it.
+func TestCreate_failedPeriodicFlushStopsTheRun(t *testing.T) {
+	const bigSize = 64 << 30 // minutes to read at this pace
+
+	slowOpen := func() (io.ReadCloser, error) {
+		return io.NopCloser(slowReader{rand.New(rand.NewPCG(3, 3))}), nil //nolint:gosec
+	}
+
+	cases := []struct {
+		name      string
+		okFlushes int32 // the flush of the small raw volume written first succeeds
+		mutate    func(o *CreateOptions)
+	}{
+		{"ntfs", 1, func(o *CreateOptions) {
+			o.Volumes[0].Size = bigSize
+			o.Volumes[0].Bitmap = bytes.Repeat([]byte{0xff}, bigSize/4096/8)
+			o.Volumes[0].Open = slowOpen
+		}},
+		{"raw", 0, func(o *CreateOptions) {
+			o.Volumes[1].Size = bigSize
+			o.Volumes[1].Open = slowOpen
+		}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, env := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
+
+			errLost := errors.New("connection lost")
+
+			opt := testCreateOptions(t, testVolumeData(), randomBytes(2, 1<<20))
+			tc.mutate(opt)
+			opt.FlushInterval = 300 * time.Millisecond
+			opt.CheckpointInterval = -1
+
+			start := clock.Now()
+
+			_, _, err := Create(ctx, flushFailingWriter{env.RepositoryWriter, tc.okFlushes, &atomic.Int32{}, errLost}, opt)
+			require.ErrorIs(t, err, errLost)
+			require.ErrorContains(t, err, "periodic flush failed")
+			require.Less(t, clock.Now().Sub(start), 30*time.Second)
+		})
+	}
 }

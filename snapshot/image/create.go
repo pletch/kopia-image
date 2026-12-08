@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"io"
 	"maps"
 	"slices"
@@ -159,11 +160,21 @@ func Create(ctx context.Context, rep repo.RepositoryWriter, options *CreateOptio
 
 	newDataBefore := repo.NewDataOf(rep)
 
-	stopPeriodic := opt.startPeriodic(ctx, rep, md)
+	// a failed periodic flush stops the writes at once: the repository has
+	// stopped saving them, so reading on, possibly for hours, is wasted
+	writeCtx, stopWrites := context.WithCancel(ctx)
+	defer stopWrites()
 
-	files, err := opt.writeVolumes(ctx, rep, md)
-	if flushErr := stopPeriodic(); err == nil {
-		err = flushErr
+	stopPeriodic := opt.startPeriodic(ctx, rep, md, stopWrites)
+
+	files, err := opt.writeVolumes(writeCtx, rep, md)
+	if flushErr := stopPeriodic(); flushErr != nil {
+		if err == nil || (errors.Is(err, context.Canceled) && ctx.Err() == nil) {
+			// the failed flush is why the writes stopped
+			err = flushErr
+		} else {
+			err = stderrors.Join(err, flushErr)
+		}
 	}
 
 	if err != nil {
@@ -670,9 +681,10 @@ func tick(interval time.Duration) (<-chan time.Time, func()) {
 
 // startPeriodic flushes rep every FlushInterval and saves a checkpoint every
 // CheckpointInterval until the returned function is called, which reports the
-// first flush error. A checkpoint that cannot be saved is only logged: the
-// run does not depend on it.
-func (opt *CreateOptions) startPeriodic(ctx context.Context, rep repo.RepositoryWriter, md *Metadata) func() error {
+// first flush error. A flush that fails ends the periodic work and calls
+// onFlushFailure. A checkpoint that cannot be saved is only logged: the run
+// does not depend on it.
+func (opt *CreateOptions) startPeriodic(ctx context.Context, rep repo.RepositoryWriter, md *Metadata, onFlushFailure func()) func() error {
 	checkpointInterval := opt.CheckpointInterval
 	if checkpointInterval == 0 {
 		checkpointInterval = defaultCheckpointInterval
@@ -713,6 +725,9 @@ func (opt *CreateOptions) startPeriodic(ctx context.Context, rep repo.Repository
 			// a checkpoint is flushed at once, so that it is in the repository
 			if err := rep.Flush(ctx); err != nil {
 				flushErr = errors.Wrap(err, "periodic flush failed")
+
+				onFlushFailure()
+
 				return
 			}
 		}
