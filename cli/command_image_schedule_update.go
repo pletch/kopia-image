@@ -6,7 +6,6 @@ import (
 
 	"github.com/pkg/errors"
 
-	"github.com/kopia/kopia/internal/clock"
 	"github.com/kopia/kopia/repo"
 	"github.com/kopia/kopia/snapshot/image/schedule"
 )
@@ -97,8 +96,11 @@ func (c *commandImageScheduleUpdate) run(ctx context.Context) error {
 
 	c.shareTaskStatus(ctx)
 
+	// the schedule stays as it was installed: its record in the repository
+	// changes only when the tasks run at other times than it says, so that an
+	// upgrade does not write to the repository, and the repository server
+	// still counts the images missed before
 	s.KopiaVersion = repo.BuildVersion
-	s.InstalledAt = clock.Now()
 
 	if err := schedule.WriteSettings(settingsPath, s); err != nil {
 		return err //nolint:wrapcheck
