@@ -33,6 +33,10 @@ type Settings struct {
 	// Disks are the schedules of the disks, each run by its own task.
 	Disks []DiskSchedule `json:"disks,omitempty"`
 
+	// TaskFolder is the Task Scheduler folder of the tasks; empty for
+	// DefaultTaskFolder, as settings written before it say.
+	TaskFolder string `json:"taskFolder,omitempty"`
+
 	TimeLimit      string `json:"timeLimit"`
 	Retries        int    `json:"retries"`
 	RetryInterval  string `json:"retryInterval"`

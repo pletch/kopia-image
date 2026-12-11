@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,7 +12,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/kopia/kopia/internal/testutil"
 	"github.com/kopia/kopia/internal/vhdxtest"
+	"github.com/kopia/kopia/repo/manifest"
 	"github.com/kopia/kopia/snapshot/image/disksource"
 	"github.com/kopia/kopia/snapshot/image/schedule"
 	"github.com/kopia/kopia/snapshot/image/securedir"
@@ -95,8 +98,24 @@ func TestImageScheduleRunsAsSystem(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, props["Next Run Time"], "3:17")
 	require.Equal(t, "SYSTEM", props["Run As User"])
+	require.Equal(t, "03:17", scheduleRecord(t, env).Disks[0].At)
+
+	// a task changed in Task Scheduler: show warns, and the record has the
+	// time Task Scheduler runs it at, which the repository server goes by
+	chg, err := exec.CommandContext(t.Context(), "schtasks", "/Change", "/TN", testTaskFolder+`\Image create`, "/ST", "04:45").CombinedOutput()
+	require.NoError(t, err, "schtasks /Change:\n%s", chg)
+
+	out, stderr := env.RunAndExpectSuccessWithErrOut(t, append([]string{"image", "schedule", "show"}, loc...)...)
+	require.Contains(t, strings.Join(out, "\n"), "Saved schedule: "+mnt+" on Monday, Thursday at 03:17 (Image create)")
+	require.Contains(t, strings.Join(stderr, "\n"), `Warning: Task Scheduler runs \KopiaTest\Image create on Monday, Thursday at 04:45, not on Monday, Thursday at 03:17`)
+
 	// pause and resume keep the settings and tell the web UI
 	env.RunAndExpectSuccess(t, append([]string{"image", "schedule", "pause"}, loc...)...)
+
+	rec := scheduleRecord(t, env)
+	require.Equal(t, "04:45", rec.Disks[0].At)
+	require.Equal(t, []string{"Monday", "Thursday"}, rec.Disks[0].Days)
+	require.True(t, rec.Paused)
 
 	props, err = schedule.Query(t.Context(), testTaskFolder+`\Image create`)
 	require.NoError(t, err)
@@ -156,6 +175,31 @@ func TestImageScheduleRunsAsSystem(t *testing.T) {
 
 	_, err = schedule.Query(t.Context(), testTaskFolder+`\Image create`)
 	require.ErrorIs(t, err, schedule.ErrTaskNotFound)
+}
+
+// scheduleRecord returns the only image schedule record of the repository.
+func scheduleRecord(t *testing.T, env *testenv.CLITest) *schedule.Record {
+	t.Helper()
+
+	var entries []manifest.EntryMetadata
+
+	testutil.MustParseJSONLines(t, env.RunAndExpectSuccess(t, "manifest", "list", "--filter=type:"+schedule.RecordManifestType, "--json"), &entries)
+	require.Len(t, entries, 1)
+
+	// "manifest show" heads the payload with comment lines
+	var payload []string
+
+	for _, l := range env.RunAndExpectSuccess(t, "manifest", "show", string(entries[0].ID)) {
+		if !strings.HasPrefix(strings.TrimSpace(l), "//") {
+			payload = append(payload, l)
+		}
+	}
+
+	var r schedule.Record
+
+	require.NoError(t, json.Unmarshal([]byte(strings.Join(payload, "\n")), &r))
+
+	return &r
 }
 
 func dumpLogs(t *testing.T, dir string) {

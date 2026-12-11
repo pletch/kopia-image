@@ -24,3 +24,6 @@ func ShareStatus(context.Context, string) error { return ErrNotSupported }
 
 // SetEnabled is not supported on this platform.
 func SetEnabled(context.Context, string, bool) error { return ErrNotSupported }
+
+// QueryTaskTimes is not supported on this platform.
+func QueryTaskTimes(context.Context, string) (TaskTimes, error) { return TaskTimes{}, ErrNotSupported }

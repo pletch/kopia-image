@@ -23,8 +23,15 @@ import (
 // differs, which records schedules installed by an older kopia.
 
 // saveImageScheduleRecord saves the record of the schedule settings s to
-// rep, unless it records the same already. The caller flushes.
+// rep, unless it records the same already. The record has the times Task
+// Scheduler runs the tasks at, which differ from s when a task was changed
+// in Task Scheduler: the repository server tells from it when images are
+// overdue. The caller flushes.
 func saveImageScheduleRecord(ctx context.Context, rep repo.RepositoryWriter, s *schedule.Settings) error {
+	if drifts := imageTaskDrifts(ctx, s.TaskFolderOrDefault(), s); len(drifts) > 0 {
+		s = s.WithTaskTimes(drifts)
+	}
+
 	r := schedule.NewRecord(imageRunSource(rep), s, clock.Now())
 
 	old, err := schedule.FindRecord(ctx, rep, imageRunSource(rep))
@@ -37,6 +44,15 @@ func saveImageScheduleRecord(ctx context.Context, rep repo.RepositoryWriter, s *
 	}
 
 	return schedule.SaveRecord(ctx, rep, r) //nolint:wrapcheck
+}
+
+// imageTaskDrifts returns the schedules of s whose tasks, in the Task
+// Scheduler folder, run at other times than s says. A task that cannot be
+// read is left out, as are all of them where tasks cannot be scheduled.
+func imageTaskDrifts(ctx context.Context, folder string, s *schedule.Settings) []schedule.Drift {
+	return s.Drifts(func(name string) (schedule.TaskTimes, error) {
+		return schedule.QueryTaskTimes(ctx, schedule.TaskPath(folder, name))
+	})
 }
 
 // syncImageScheduleRecord saves, at the end of an image run, the record of

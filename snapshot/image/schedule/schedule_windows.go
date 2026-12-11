@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/pkg/errors"
 	"golang.org/x/sys/windows"
@@ -86,6 +87,21 @@ func Query(ctx context.Context, name string) (map[string]string, error) {
 	}
 
 	return props, nil
+}
+
+// QueryTaskTimes returns when a task runs, as its triggers in Task Scheduler
+// say. It returns ErrTaskNotFound if there is no such task.
+func QueryTaskTimes(ctx context.Context, name string) (TaskTimes, error) {
+	out, err := schtasks(ctx, "/Query", "/TN", name, "/XML")
+	if err != nil {
+		if strings.Contains(err.Error(), "cannot find") {
+			return TaskTimes{}, errors.Wrap(ErrTaskNotFound, name)
+		}
+
+		return TaskTimes{}, err
+	}
+
+	return ParseTaskTimes(out, time.Local)
 }
 
 // schtasks runs the Task Scheduler tool from the Windows system folder: the

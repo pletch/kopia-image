@@ -478,6 +478,10 @@ func (c *commandImageScheduleInstall) writeSettings(rep repo.Repository, schedul
 		InstalledAt:    clock.Now(),
 	}
 
+	if !strings.EqualFold(c.loc.taskFolder, schedule.DefaultTaskFolder) {
+		s.TaskFolder = c.loc.taskFolder
+	}
+
 	if !strings.EqualFold(c.checkDay, "none") && c.checkDay != "" {
 		checkDays, err := parseWeekdays(c.checkDay)
 		if err != nil {
@@ -817,6 +821,8 @@ func (c *commandImageScheduleShow) run(ctx context.Context) error {
 			full, ts.Status, ts.NextRunTime, ts.LastRunTime, ts.LastResult)
 	}
 
+	c.showSavedSchedule(ctx)
+
 	st, err := disksource.ReadRunStatus(disksource.StatusPath(c.loc.statePath))
 	if errors.Is(err, os.ErrNotExist) {
 		c.out.printStdout("No image run has completed yet.\n")
@@ -854,6 +860,41 @@ func (c *commandImageScheduleShow) run(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// showSavedSchedule prints the schedule kopia saved, which the web UI shows,
+// and warns of each task that Task Scheduler runs at other times, as when the
+// task was changed there.
+func (c *commandImageScheduleShow) showSavedSchedule(ctx context.Context) {
+	s, err := schedule.ReadSettings(schedule.SettingsPath(c.loc.stateDir()))
+	if err != nil {
+		return
+	}
+
+	for _, d := range s.Schedules() {
+		c.out.printStdout("Saved schedule: %v %v (%v)\n", strings.Join(d.Volumes, " "), schedule.When{At: d.At, Days: d.Days}, d.Task)
+	}
+
+	drifts := imageTaskDrifts(ctx, c.loc.taskFolder, s)
+	for i := range drifts {
+		d := &drifts[i]
+		full := c.loc.taskName(d.Schedule.Task)
+		saved := schedule.When{At: d.Schedule.At, Days: d.Schedule.Days}
+
+		if d.Task.Describable {
+			c.out.printStderr("Warning: Task Scheduler runs %v %v, not %v as kopia saved it. "+
+				"Image runs tell the repository server the times Task Scheduler has. "+
+				"To make them agree, save the schedule again in Kopia-Image or with 'kopia image schedule install'.\n",
+				full, d.Task.When, saved)
+
+			continue
+		}
+
+		c.out.printStderr("Warning: Task Scheduler runs %v on triggers kopia cannot describe (more than one, or not daily or weekly). "+
+			"The repository server goes by the times kopia saved, %v, to tell when its images are overdue. "+
+			"To make them agree, save the schedule again in Kopia-Image or with 'kopia image schedule install'.\n",
+			full, saved)
+	}
 }
 
 type commandImageScheduleRun struct {
