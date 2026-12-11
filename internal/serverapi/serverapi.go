@@ -314,4 +314,8 @@ type UIPreferences struct {
 	PageSize               int    `json:"pageSize"`               // A page size; the actual possible values will only be provided by the frontend
 	Language               string `json:"language"`               // Specifies the language used by the UI
 	Locale                 string `json:"locale"`                 // Specifies the locale used by the UI for formatting numbers and dates
+
+	// DismissedImageAlerts are the keys of the image alerts dismissed on the
+	// Disk Images page, each naming one failed run or one missed image.
+	DismissedImageAlerts []string `json:"dismissedImageAlerts,omitempty"`
 }

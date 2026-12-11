@@ -31,6 +31,7 @@ func TestUIPreferences(t *testing.T) {
 	require.NoError(t, cli.Get(ctx, "ui-preferences", nil, &p))
 	require.Empty(t, p.Theme)
 	p.Theme = "dark"
+	p.DismissedImageAlerts = []string{"overdue:desktop/pat:2026-12-11T04:00:00Z"}
 
 	require.NoError(t, cli.Put(ctx, "ui-preferences", &p, &serverapi.Empty{}))
 	require.NoError(t, cli.Get(ctx, "ui-preferences", nil, &p2))
