@@ -62,7 +62,9 @@ func TestServerPersistsUnflushedWritesOfDroppedSession(t *testing.T) {
 	}, 10*time.Second, 50*time.Millisecond)
 
 	labels := map[string]string{
-		"type":     "drop-test",
+		// a snapshot of the test's own user and host, which a client may write
+		"type":     "snapshot",
+		"path":     "/drop-test",
 		"username": servertesting.TestUsername,
 		"hostname": servertesting.TestHostname,
 	}

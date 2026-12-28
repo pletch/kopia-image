@@ -44,7 +44,9 @@ func TestIdleWriteSessionSurvivesServerPing(t *testing.T) {
 	defer w.Close(wctx) //nolint:errcheck
 
 	labels := map[string]string{
-		"type":     "idle-test",
+		// a snapshot of the test's own user and host, which a client may write
+		"type":     "snapshot",
+		"path":     "/idle-test",
 		"username": servertesting.TestUsername,
 		"hostname": servertesting.TestHostname,
 	}

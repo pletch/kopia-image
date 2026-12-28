@@ -51,7 +51,9 @@ func newReconnectFixture(t *testing.T) *reconnectFixture {
 	return &reconnectFixture{
 		ctx: ctx, env: env, hs: hs, w: w, wctx: wctx,
 		labels: map[string]string{
-			"type":     "reconnect-test",
+			// a snapshot of the test's own user and host, which a client may write
+			"type":     "snapshot",
+			"path":     "/reconnect-test",
 			"username": servertesting.TestUsername,
 			"hostname": servertesting.TestHostname,
 		},
