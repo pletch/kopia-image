@@ -16,8 +16,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
 	"github.com/stretchr/testify/require"
@@ -663,7 +663,7 @@ func TestNeedMD5AWS(t *testing.T) {
 	err := cli.SetBucketObjectLockConfig(ctx, options.BucketName, &lockingMode, &unit, &days)
 	require.NoError(t, err, "could not set object lock config")
 
-	options.Prefix = uuid.NewString() + "/"
+	options.Prefix = uuid.New().String() + "/"
 
 	s, err := New(ctx, options, false)
 	require.NoError(t, err, "could not create storage")
@@ -691,7 +691,7 @@ func testStorage(t *testing.T, options *Options, runValidationTest bool, opts bl
 
 	blobtesting.CleanupOldData(ctx, t, st0, blobtesting.MinCleanupAge)
 
-	options.Prefix = uuid.NewString()
+	options.Prefix = uuid.New().String()
 
 	// use context that gets canceled after opening storage to ensure it's not used beyond New().
 	newctx, cancel := context.WithCancel(ctx)
@@ -720,7 +720,7 @@ func testPutBlobWithInvalidRetention(t *testing.T, options Options, opts blob.Pu
 	ctx := testlogging.Context(t)
 
 	require.Empty(t, options.Prefix)
-	options.Prefix = uuid.NewString()
+	options.Prefix = uuid.New().String()
 
 	// non-retrying storage
 	st, err := newStorage(ctx, &options)

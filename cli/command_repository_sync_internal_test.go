@@ -381,3 +381,16 @@ func TestSyncListShards_CoverEveryBlobExactlyOnce(t *testing.T) {
 
 	require.Contains(t, syncListShards(firstPass), blob.ID("k"), "kopia.* is only partly covered by the first pass")
 }
+
+func TestSyncBlobInfoNewerThanIgnoresSubsecondTimes(t *testing.T) {
+	src := time.Date(2026, 12, 28, 10, 0, 5, 700_000_000, time.UTC)
+
+	info := func(t time.Time) syncBlobInfo { return syncBlobInfo{length: 1, timestamp: t.UnixNano()} }
+
+	// a copy on storage that keeps whole seconds
+	require.False(t, info(src).newerThan(info(src.Truncate(time.Second))))
+	require.False(t, info(src).newerThan(info(src)))
+	require.False(t, info(src).newerThan(info(src.Add(time.Second))))
+	require.True(t, info(src).newerThan(info(src.Add(-time.Second))))
+	require.True(t, info(src).newerThan(info(src.Truncate(time.Second).Add(-time.Nanosecond))))
+}

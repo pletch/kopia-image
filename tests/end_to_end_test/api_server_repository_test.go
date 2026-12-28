@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -405,7 +405,7 @@ func TestFindManifestsPaginationOverGRPC(t *testing.T) {
 	// add about 36 MB worth of manifests
 	require.NoError(t, repo.WriteSession(ctx, rep, repo.WriteSessionOptions{}, func(ctx context.Context, w repo.RepositoryWriter) error {
 		for range numManifests {
-			uniqueID := strings.Repeat(uuid.NewString(), 100)
+			uniqueID := strings.Repeat(uuid.New().String(), 100)
 			require.Len(t, uniqueID, 3600)
 
 			uniqueIDs[uniqueID] = struct{}{}

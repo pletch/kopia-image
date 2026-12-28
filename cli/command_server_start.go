@@ -427,16 +427,12 @@ func (c *commandServerStart) getAuthenticator(ctx context.Context) (auth.Authent
 		authenticators = append(authenticators, auth.AuthenticateSingleUser(c.sf.serverUsername, c.sf.serverPassword))
 
 	case c.serverStartRandomPassword:
-		// generate very long random one-time password
-		b := make([]byte, serverRandomPasswordLength)
-		io.ReadFull(rand.Reader, b) //nolint:errcheck
-
-		randomPassword := hex.EncodeToString(b)
+		pass := randomPassword()
 
 		// print it to the stderr bypassing any log file so that the user or calling process can connect
-		fmt.Fprintln(c.out.stderr(), "SERVER PASSWORD:", randomPassword) //nolint:errcheck
+		fmt.Fprintln(c.out.stderr(), "SERVER PASSWORD:", pass) //nolint:errcheck
 
-		authenticators = append(authenticators, auth.AuthenticateSingleUser(c.sf.serverUsername, randomPassword))
+		authenticators = append(authenticators, auth.AuthenticateSingleUser(c.sf.serverUsername, pass))
 	}
 
 	// handle server control password
@@ -445,16 +441,12 @@ func (c *commandServerStart) getAuthenticator(ctx context.Context) (auth.Authent
 		authenticators = append(authenticators, auth.AuthenticateSingleUser(c.serverControlUsername, c.serverControlPassword))
 
 	case c.randomServerControlPassword:
-		// generate very long random one-time password
-		b := make([]byte, serverRandomPasswordLength)
-		io.ReadFull(rand.Reader, b) //nolint:errcheck
-
-		randomPassword := hex.EncodeToString(b)
+		pass := randomPassword()
 
 		// print it to the stderr bypassing any log file so that the user or calling process can connect
-		fmt.Fprintln(c.out.stderr(), "SERVER CONTROL PASSWORD:", randomPassword) //nolint:errcheck
+		fmt.Fprintln(c.out.stderr(), "SERVER CONTROL PASSWORD:", pass) //nolint:errcheck
 
-		authenticators = append(authenticators, auth.AuthenticateSingleUser(c.serverControlUsername, randomPassword))
+		authenticators = append(authenticators, auth.AuthenticateSingleUser(c.serverControlUsername, pass))
 	}
 
 	log(ctx).Infof(`
@@ -489,4 +481,13 @@ func serverHTTP2Config() *http.HTTP2Config {
 		MaxReceiveBufferPerStream:     serverHTTP2StreamWindow,
 		SendPingTimeout:               serverHTTP2PingInterval,
 	}
+}
+
+// generate one-time long random password.
+func randomPassword() string {
+	var b [serverRandomPasswordLength]byte
+
+	io.ReadFull(rand.Reader, b[:]) //nolint:errcheck
+
+	return hex.EncodeToString(b[:])
 }

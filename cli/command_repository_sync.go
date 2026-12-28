@@ -185,6 +185,14 @@ type syncBlobInfo struct {
 	timestamp int64 // UnixNano
 }
 
+// newerThan reports whether a source blob was written after its destination
+// copy. SFTP and some filesystems keep only whole seconds, so the source's
+// time is truncated to the second first: otherwise every copy made with
+// --times would look older than its source and be copied again on each run.
+func (i syncBlobInfo) newerThan(dst syncBlobInfo) bool {
+	return time.Unix(0, i.timestamp).Truncate(time.Second).UnixNano() > dst.timestamp
+}
+
 func newSyncBlobInfo(bm blob.Metadata) syncBlobInfo {
 	return syncBlobInfo{length: bm.Length, timestamp: bm.Timestamp.UnixNano()}
 }
@@ -492,7 +500,7 @@ func (c *commandRepositorySyncTo) buildSyncPlan(ctx context.Context, src blob.Re
 		switch {
 		case !exists:
 			plan.addCopy(m)
-		case c.repositorySyncUpdate && (sb.info.timestamp > dstInfo.timestamp || sb.info.length != dstInfo.length):
+		case c.repositorySyncUpdate && (sb.info.newerThan(dstInfo) || sb.info.length != dstInfo.length):
 			plan.addCopy(m)
 		case c.repositorySyncUpdate && strings.HasPrefix(string(sb.id), syncConfigBlobPrefix):
 			// configuration blobs are mutable and timestamps from two different clocks

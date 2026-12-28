@@ -16,6 +16,8 @@ import (
 // getMountController returns the mount controller of the given snapshot directory, optionally creating it.
 // With WebDAV mounts enabled, a new controller is a WebDAV share at webdavURL; otherwise the directory
 // is mounted on the server host.
+//
+// +checklocksexclude:s.serverMutex
 func (s *Server) getMountController(ctx context.Context, rep repo.Repository, oid object.ID, createIfNotFound bool, webdavURL string) (mount.Controller, error) {
 	s.serverMutex.Lock()
 	defer s.serverMutex.Unlock()
@@ -53,6 +55,7 @@ func (s *Server) getMountController(ctx context.Context, rep repo.Repository, oi
 	return c, nil
 }
 
+// +checklocksexclude:s.serverMutex
 func (s *Server) listMounts() map[object.ID]mount.Controller {
 	s.serverMutex.RLock()
 	defer s.serverMutex.RUnlock()
@@ -60,6 +63,7 @@ func (s *Server) listMounts() map[object.ID]mount.Controller {
 	return maps.Clone(s.mounts)
 }
 
+// +checklocksexclude:s.serverMutex
 func (s *Server) deleteMount(oid object.ID) {
 	s.serverMutex.Lock()
 	defer s.serverMutex.Unlock()

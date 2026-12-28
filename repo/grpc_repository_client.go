@@ -1545,7 +1545,10 @@ func (r *grpcRepositoryClient) WriteContent(ctx context.Context, data gather.Byt
 	}
 
 	if r.recent.exists(contentID) {
-		return contentID, nil
+		// Deleted contents must be rewritten
+		if ci, err := r.ContentInfo(ctx, contentID); err == nil && !ci.Deleted {
+			return contentID, nil
+		}
 	}
 
 	// clone so that caller can reuse the buffer
