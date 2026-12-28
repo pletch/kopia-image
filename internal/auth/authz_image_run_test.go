@@ -136,3 +136,35 @@ func TestSnapshotRunRecordAccess(t *testing.T) {
 		})
 	}
 }
+
+// TestRunRecordAccessWithoutACLs checks that without ACLs, and with the
+// default ACLs, a computer can write the records of its own runs and schedule
+// but not another's.
+func TestRunRecordAccessWithoutACLs(t *testing.T) {
+	for name, withDefaultACLs := range map[string]bool{"no ACLs": false, "default ACLs": true} {
+		t.Run(name, func(t *testing.T) {
+			ctx, env := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
+
+			if withDefaultACLs {
+				for _, e := range auth.DefaultACLs {
+					require.NoError(t, acl.AddACL(ctx, env.RepositoryWriter, e, false))
+				}
+			}
+
+			authorizer := auth.DefaultAuthorizer()
+
+			for _, typ := range []string{snapshot.ImageRunManifestType, snapshot.SnapshotRunManifestType, snapshot.ImageScheduleManifestType} {
+				record := map[string]string{
+					manifest.TypeLabelKey:  typ,
+					snapshot.HostnameLabel: "pc",
+					snapshot.UsernameLabel: "system",
+				}
+
+				t.Run(typ, func(t *testing.T) {
+					verifyManifestAccessLevel(t, authorizer.Authorize(ctx, env.RepositoryWriter, "system@pc"), record, auth.AccessLevelFull)
+					verifyManifestAccessLevel(t, authorizer.Authorize(ctx, env.RepositoryWriter, "system@other"), record, auth.AccessLevelNone)
+				})
+			}
+		})
+	}
+}

@@ -78,7 +78,10 @@ func (la legacyAuthorizationInfo) ManifestAccessLevel(labels map[string]string) 
 	// account, or a policyType=global/host policy labeled with the
 	// caller's own identity.
 	switch labels[manifest.TypeLabelKey] {
-	case snapshot.ManifestType:
+	case snapshot.ManifestType,
+		// the records of this user's own image and folder runs and of its
+		// image schedule, like its snapshots
+		snapshot.ImageRunManifestType, snapshot.SnapshotRunManifestType, snapshot.ImageScheduleManifestType:
 		if labels[snapshot.UsernameLabel]+"@"+labels[snapshot.HostnameLabel] == la.usernameAtHostname {
 			return AccessLevelFull
 		}
