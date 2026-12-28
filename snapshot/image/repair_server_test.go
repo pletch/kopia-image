@@ -18,10 +18,10 @@ import (
 	"github.com/kopia/kopia/snapshot/image"
 )
 
-// Through a repository server, a chunk marked deleted during the upload is
-// read and sent back, which the server stores unmarked. A content that
-// cannot be sent again is tolerated with a warning instead of failing the
-// image.
+// Through a repository server, the contents of an image marked deleted
+// during the upload are read and sent back, which the server stores unmarked.
+// That includes the chunk list, which the client has just read: it is sent
+// again although the client takes it for present.
 func TestVerifyVolumeObject_repairsDeletedContentsThroughServer(t *testing.T) {
 	ctx, env := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
 
@@ -77,10 +77,11 @@ func TestVerifyVolumeObject_repairsDeletedContentsThroughServer(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, info.Deleted, "the chunk must be stored unmarked again")
 
-	// the client has just read the chunk list, so it takes it for present and
-	// does not send it: it stays marked, and that is tolerated
 	info, err = env.RepositoryWriter.ContentInfo(ctx, list)
 	require.NoError(t, err)
-	require.True(t, info.Deleted)
-	require.Contains(t, strings.Join(logs, "\n"), "1 contents of test are still marked deleted")
+	require.False(t, info.Deleted, "the chunk list must be stored unmarked again")
+
+	joined := strings.Join(logs, "\n")
+	require.Contains(t, joined, "Repaired the 2 contents of test that were marked deleted")
+	require.NotContains(t, joined, "still marked deleted")
 }
